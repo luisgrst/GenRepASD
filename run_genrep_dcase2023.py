@@ -12,7 +12,9 @@ import torch
 from torch.utils.data import DataLoader
 from sklearn.metrics import roc_auc_score, roc_curve, precision_recall_curve
 from sklearn.decomposition import PCA
+from sklearn.linear_model import LogisticRegression
 from sklearn.model_selection import train_test_split
+from sklearn.model_selection import StratifiedKFold
 from sklearn.preprocessing import StandardScaler
 
 import argparse
@@ -39,6 +41,7 @@ parser.add_argument('--machine_filter', type=str, default=None, help='Optional s
 parser.add_argument('--layer_filter', type=int, default=None, help='Optional single 1-based layer to score')
 parser.add_argument('--frame_level_comparison', action="store_true", default=False, help='Run grinder/layer-4 temporal baseline vs frame-level comparison')
 parser.add_argument('--mahalanobis_pca_comparison', action="store_true", default=False, help='Run grinder/layer-4 temporal kNN split baseline vs PCA-Mahalanobis comparison')
+parser.add_argument('--representation_audit', action="store_true", default=False, help='Run grinder layers 3-6 kNN vs supervised linear probe representation audit')
 
 args = parser.parse_args()
 if args.frame_level_comparison:
@@ -58,6 +61,13 @@ if args.mahalanobis_pca_comparison:
     args.machine_filter = 'grinder'
     args.layer_filter = 4
     args.scoring_mode = 'mahalanobis_pca'
+if args.representation_audit:
+    args.model_name = 'beats_ft1'
+    args.top_k = 1
+    args.temporal_pooling = True
+    args.spectral_pooling = False
+    args.n_mix_support = None
+    args.machine_filter = 'grinder'
 
 model_name = args.model_name
 pt_model_dir = args.pretrained_model_dir
@@ -71,9 +81,9 @@ train_split = args.train_split
 top_k = args.top_k
 batch_size = args.batch_size
 pooling_feature = None
-temporal_pooling = args.temporal_pooling or args.scoring_mode in ['frame_level', 'mahalanobis_pca'] or args.frame_level_comparison or args.mahalanobis_pca_comparison
+temporal_pooling = args.temporal_pooling or args.scoring_mode in ['frame_level', 'mahalanobis_pca'] or args.frame_level_comparison or args.mahalanobis_pca_comparison or args.representation_audit
 spectral_pooling = args.spectral_pooling
-if (args.scoring_mode in ['frame_level', 'mahalanobis_pca'] or args.frame_level_comparison or args.mahalanobis_pca_comparison) and spectral_pooling:
+if (args.scoring_mode in ['frame_level', 'mahalanobis_pca'] or args.frame_level_comparison or args.mahalanobis_pca_comparison or args.representation_audit) and spectral_pooling:
     raise ValueError('frame_level and mahalanobis_pca scoring use temporal-pooled train memory and are incompatible with --spectral_pooling')
 if temporal_pooling:
     pooling_feature = "temporal"
@@ -95,6 +105,8 @@ if args.frame_level_comparison:
     scoring_condition = '_frame_level_comparison'
 if args.mahalanobis_pca_comparison:
     scoring_condition = '_mahalanobis_pca_comparison'
+if args.representation_audit:
+    scoring_condition = '_representation_audit'
 log_condition = f'DNASD_model_name{model_name}_topk{top_k}_trainsplit{train_split}_evalsplit{eval_split}_pooling{pooling_feature}_n_mix_support{n_mix_support}_alpha{alpha}{scoring_condition}'
 save_dir = f"out/{dataset_name}_test/patch_diff_{model_name}/{log_condition}/log_{time.strftime('%Y%m%d-%H%M%S')}"
 os.makedirs(save_dir, exist_ok=True)
@@ -309,6 +321,25 @@ def ranking_row(variant, gt_list, scores):
         'FPR@95%Recall': metrics['fpr_at_95_recall'],
         'score_gap': metrics['score_gap'],
     }
+
+
+def linear_probe_oof_scores(X, y):
+    y = np.asarray(y).astype(int)
+    scores = np.zeros(len(y), dtype=np.float64)
+    skf = StratifiedKFold(n_splits=5, shuffle=True, random_state=0)
+    for train_idx, valid_idx in skf.split(X, y):
+        scaler = StandardScaler()
+        X_train = scaler.fit_transform(X[train_idx])
+        X_valid = scaler.transform(X[valid_idx])
+        clf = LogisticRegression(
+            max_iter=5000,
+            class_weight="balanced",
+            solver="liblinear",
+            random_state=0,
+        )
+        clf.fit(X_train, y[train_idx])
+        scores[valid_idx] = clf.predict_proba(X_valid)[:, 1]
+    return scores
 
 
 device = "cuda"
@@ -577,6 +608,52 @@ for class_name in machine_names:
         print(conformal_df.to_string(index=False))
         print(f"Save ranking comparison to {ranking_path}")
         print(f"Save conformal comparison to {conformal_path}")
+        print(f"Save log to {save_dir}")
+        raise SystemExit
+
+    if args.representation_audit:
+        audit_rows = []
+        y_test = np.asarray(gt_list).astype(int)
+        for layer in [3, 4, 5, 6]:
+            layer_idx = layer - 1
+            X_train = train_feature_layers[layer_idx].numpy()
+            X_test = test_features_by_kind['clip_level'][layer_idx].numpy()
+
+            knn_scores = knn_scores_full_bank(X_train, X_test)
+            row = ranking_row('knn', gt_list, knn_scores)
+            row['layer'] = layer
+            row['method'] = 'knn'
+            row.pop('variant')
+            audit_rows.append(row)
+
+            probe_scores = linear_probe_oof_scores(X_test, y_test)
+            row = ranking_row('linear_probe', gt_list, probe_scores)
+            row['layer'] = layer
+            row['method'] = 'linear_probe'
+            row.pop('variant')
+            audit_rows.append(row)
+
+        os.makedirs('results', exist_ok=True)
+        audit_df = pd.DataFrame(audit_rows)
+        audit_df = audit_df[
+            [
+                'layer',
+                'method',
+                'AUC',
+                'pAUC',
+                'Recall@1%FPR',
+                'Recall@5%FPR',
+                'Recall@10%FPR',
+                'FPR@90%Recall',
+                'FPR@95%Recall',
+                'score_gap',
+            ]
+        ]
+        audit_path = 'results/representation_audit_grinder_layers3_6.csv'
+        audit_df.to_csv(audit_path, index=False)
+        print('\nRepresentation audit: grinder layers 3-6')
+        print(audit_df.to_string(index=False))
+        print(f"Save representation audit to {audit_path}")
         print(f"Save log to {save_dir}")
         raise SystemExit
 
