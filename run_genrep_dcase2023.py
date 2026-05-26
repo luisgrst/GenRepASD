@@ -54,6 +54,7 @@ parser.add_argument('--source_size_sensitivity', action="store_true", default=Fa
 parser.add_argument('--hard_normal_memmixup_tradeoff', action="store_true", default=False, help='Run grinder/layer-5 hard-normal memory bank with small MemMixup tradeoff')
 parser.add_argument('--refined_memory_scoring_sweep', action="store_true", default=False, help='Run grinder/layer-5 refined-memory scoring sweep')
 parser.add_argument('--refined_memory_pca_knn_sweep', action="store_true", default=False, help='Run grinder/layer-5 refined-memory PCA-kNN dimensionality sweep')
+parser.add_argument('--all_machines_best_refined', action="store_true", default=False, help='Run best refined-memory oracle setup across all DCASE2023 eval machines')
 parser.add_argument('--random_seed', type=int, default=0, help='Random seed for deterministic ablations')
 
 args = parser.parse_args()
@@ -171,6 +172,16 @@ if args.refined_memory_pca_knn_sweep:
     args.train_split = 'add'
     args.eval_split = 'test'
     args.scoring_mode = 'clip_level'
+if args.all_machines_best_refined:
+    args.model_name = 'beats_ft1'
+    args.top_k = 1
+    args.temporal_pooling = True
+    args.spectral_pooling = False
+    args.n_mix_support = None
+    args.layer_filter = 5
+    args.train_split = 'add'
+    args.eval_split = 'test'
+    args.scoring_mode = 'clip_level'
 
 model_name = args.model_name
 pt_model_dir = args.pretrained_model_dir
@@ -184,9 +195,9 @@ train_split = args.train_split
 top_k = args.top_k
 batch_size = args.batch_size
 pooling_feature = None
-temporal_pooling = args.temporal_pooling or args.scoring_mode in ['frame_level', 'mahalanobis_pca'] or args.frame_level_comparison or args.mahalanobis_pca_comparison or args.representation_audit or args.pseudo_anomaly_comparison or args.boundary_pseudo_comparison or args.radius_boundary_pseudo_comparison or args.target_normal_scaling or args.hard_normal_diagnostics or args.source_size_sensitivity or args.hard_normal_memmixup_tradeoff or args.refined_memory_scoring_sweep or args.refined_memory_pca_knn_sweep
+temporal_pooling = args.temporal_pooling or args.scoring_mode in ['frame_level', 'mahalanobis_pca'] or args.frame_level_comparison or args.mahalanobis_pca_comparison or args.representation_audit or args.pseudo_anomaly_comparison or args.boundary_pseudo_comparison or args.radius_boundary_pseudo_comparison or args.target_normal_scaling or args.hard_normal_diagnostics or args.source_size_sensitivity or args.hard_normal_memmixup_tradeoff or args.refined_memory_scoring_sweep or args.refined_memory_pca_knn_sweep or args.all_machines_best_refined
 spectral_pooling = args.spectral_pooling
-if (args.scoring_mode in ['frame_level', 'mahalanobis_pca'] or args.frame_level_comparison or args.mahalanobis_pca_comparison or args.representation_audit or args.pseudo_anomaly_comparison or args.boundary_pseudo_comparison or args.radius_boundary_pseudo_comparison or args.target_normal_scaling or args.hard_normal_diagnostics or args.source_size_sensitivity or args.hard_normal_memmixup_tradeoff or args.refined_memory_scoring_sweep or args.refined_memory_pca_knn_sweep) and spectral_pooling:
+if (args.scoring_mode in ['frame_level', 'mahalanobis_pca'] or args.frame_level_comparison or args.mahalanobis_pca_comparison or args.representation_audit or args.pseudo_anomaly_comparison or args.boundary_pseudo_comparison or args.radius_boundary_pseudo_comparison or args.target_normal_scaling or args.hard_normal_diagnostics or args.source_size_sensitivity or args.hard_normal_memmixup_tradeoff or args.refined_memory_scoring_sweep or args.refined_memory_pca_knn_sweep or args.all_machines_best_refined) and spectral_pooling:
     raise ValueError('frame_level and mahalanobis_pca scoring use temporal-pooled train memory and are incompatible with --spectral_pooling')
 if temporal_pooling:
     pooling_feature = "temporal"
@@ -228,6 +239,8 @@ if args.refined_memory_scoring_sweep:
     scoring_condition = '_refined_memory_scoring_sweep'
 if args.refined_memory_pca_knn_sweep:
     scoring_condition = '_refined_memory_pca_knn_sweep'
+if args.all_machines_best_refined:
+    scoring_condition = '_all_machines_best_refined'
 log_condition = f'DNASD_model_name{model_name}_topk{top_k}_trainsplit{train_split}_evalsplit{eval_split}_pooling{pooling_feature}_n_mix_support{n_mix_support}_alpha{alpha}{scoring_condition}'
 save_dir = f"out/{dataset_name}_test/patch_diff_{model_name}/{log_condition}/log_{time.strftime('%Y%m%d-%H%M%S')}"
 if not (args.pseudo_anomaly_comparison or args.boundary_pseudo_comparison or args.radius_boundary_pseudo_comparison):
@@ -589,6 +602,36 @@ def metrics_row(split, gt_list, scores):
     return row
 
 
+def safe_ranking_metrics(gt_list, scores):
+    gt_list = np.asarray(gt_list).astype(int)
+    scores = np.asarray(scores)
+    keys = [
+        'AUC',
+        'pAUC',
+        'Recall@1%FPR',
+        'Recall@5%FPR',
+        'Recall@10%FPR',
+        'FPR@90%Recall',
+        'FPR@95%Recall',
+        'score_gap',
+        'standardized_gap',
+    ]
+    if not (np.any(gt_list == 0) and np.any(gt_list != 0)):
+        return {key: np.nan for key in keys}
+    metrics = eval_score(gt_list, scores)
+    return {
+        'AUC': metrics['auc'],
+        'pAUC': metrics['pauc'],
+        'Recall@1%FPR': metrics['recall_at_1_fpr'],
+        'Recall@5%FPR': metrics['recall_at_5_fpr'],
+        'Recall@10%FPR': metrics['recall_at_10_fpr'],
+        'FPR@90%Recall': metrics['fpr_at_90_recall'],
+        'FPR@95%Recall': metrics['fpr_at_95_recall'],
+        'score_gap': metrics['score_gap'],
+        'standardized_gap': metrics['standardized_gap'],
+    }
+
+
 def linear_probe_oof_scores(X, y):
     y = np.asarray(y).astype(int)
     scores = np.zeros(len(y), dtype=np.float64)
@@ -666,6 +709,9 @@ model.eval()
 df_log = pd.DataFrame()
 df_log_wo_norm = pd.DataFrame()
 comparison_rows = []
+all_machines_best_rows = []
+all_machines_hard_rows = []
+
 if args.frame_level_comparison:
     score_variants = [
         {'variant': 'baseline_temporal', 'mode': 'clip_level', 'aggregation': None, 'needs_frame_features': False},
@@ -850,6 +896,208 @@ for class_name in machine_names:
 
     gt_source = gt_list[(source_list_machine == True) | (gt_list != 0)]
     gt_target = gt_list[(source_list_machine == False) | (gt_list != 0)]
+
+    if args.all_machines_best_refined:
+        layer_idx = args.layer_filter - 1
+        X_train = train_feature_layers[layer_idx].numpy()
+        X_test = test_features_by_kind['clip_level'][layer_idx].numpy()
+        y_test = np.asarray(gt_list).astype(int)
+        test_is_source = np.asarray(source_list_machine).astype(bool)
+        test_domains = np.where(test_is_source, 'source', 'target')
+        test_files = np.asarray(test_dataset.file_list)
+        train_domains = np.asarray(getattr(train_dataset, 'source_list', []))
+        train_labels = np.asarray(train_dataset.label_list).reshape(-1).astype(int)
+
+        source_train_idx = np.where((train_domains == 'source') & (train_labels == 0))[0]
+        target_train_idx = np.where((train_domains == 'target') & (train_labels == 0))[0]
+        if len(source_train_idx) == 0 or len(target_train_idx) == 0:
+            print(f'WARNING: skip {class_name}: missing source or target official normal train clips')
+            continue
+
+        normal_idx = np.where(y_test == 0)[0]
+        anomaly_idx = np.where(y_test != 0)[0]
+        source_count_requested = 100
+        hard_K_requested = 40
+        source_count_used = min(source_count_requested, len(source_train_idx))
+        hard_K_used = min(hard_K_requested, len(normal_idx))
+        if len(source_train_idx) < source_count_requested:
+            print(f'WARNING: {class_name} has only {len(source_train_idx)} source normals; using all available.')
+        if len(normal_idx) < hard_K_requested:
+            print(f'WARNING: {class_name} has only {len(normal_idx)} confirmed-normal test clips; using all available as hard normals.')
+
+        rng = np.random.default_rng(args.random_seed)
+        sampled_source_idx = rng.permutation(source_train_idx)[:source_count_used]
+        source_small_bank = X_train[sampled_source_idx]
+        target_official_bank = X_train[target_train_idx]
+        source_full_bank = X_train[source_train_idx]
+        baseline_memory_vectors = len(source_full_bank) + len(target_official_bank)
+
+        def build_all_machine_target_with_mixup(source_bank_current, target_original_current, mix_k):
+            if mix_k == 0:
+                return target_original_current, 0
+            dist_matrix = calc_dist_matrix(
+                torch.as_tensor(target_original_current, dtype=torch.float32),
+                torch.as_tensor(source_bank_current, dtype=torch.float32),
+            )
+            _, neighbor_idx = torch.topk(dist_matrix, k=mix_k, dim=1, largest=False)
+            neighbor_idx = neighbor_idx.cpu().detach().numpy()
+            mixed_batches = []
+            for target_id, source_ids in enumerate(neighbor_idx):
+                nearest_sources = source_bank_current[source_ids]
+                mixed_batches.append(0.9 * target_original_current[target_id] + 0.1 * nearest_sources)
+            mixed_features = np.concatenate(mixed_batches, axis=0)
+            return np.concatenate([target_original_current, mixed_features], axis=0), len(mixed_features)
+
+        def make_all_machine_row(
+                variant,
+                oracle_ablation,
+                source_count_requested_value,
+                source_count_used_value,
+                hard_K_requested_value,
+                hard_K_used_value,
+                hard_source_count,
+                hard_target_count,
+                mix_Ks,
+                source_bank_current,
+                target_original_current,
+                target_bank_current,
+                num_target_mixed,
+                eval_mask,
+        ):
+            y_eval = y_test[eval_mask]
+            X_eval = X_test[eval_mask]
+            details = genrep_domain_normalized_details(
+                source_bank_current,
+                target_bank_current,
+                X_eval,
+                knn_k=1,
+            )
+            row = {
+                'machine': class_name,
+                'variant': variant,
+                'oracle_ablation': oracle_ablation,
+                'source_count_requested': source_count_requested_value,
+                'source_count_used': source_count_used_value,
+                'official_target_count': len(target_train_idx),
+                'hard_K_requested': hard_K_requested_value,
+                'hard_K_used': hard_K_used_value,
+                'hard_source_count': hard_source_count,
+                'hard_target_count': hard_target_count,
+                'mix_Ks': mix_Ks,
+                'knn_k': 1,
+                'num_source_normals': len(source_bank_current),
+                'num_target_original': len(target_original_current),
+                'num_target_mixed': num_target_mixed,
+                'num_memory_vectors': len(source_bank_current) + len(target_bank_current),
+                'relative_memory_cost_vs_baseline_full': (len(source_bank_current) + len(target_bank_current)) / baseline_memory_vectors,
+                'num_test_normals_eval': int(np.sum(y_eval == 0)),
+                'num_test_anomalies_eval': int(np.sum(y_eval != 0)),
+            }
+            row.update(safe_ranking_metrics(y_eval, details['scores']))
+            return row
+
+        baseline_eval_mask = np.ones(len(y_test), dtype=bool)
+        baseline_row = make_all_machine_row(
+            'baseline_full',
+            False,
+            len(source_train_idx),
+            len(source_train_idx),
+            0,
+            0,
+            0,
+            0,
+            0,
+            source_full_bank,
+            target_official_bank,
+            target_official_bank,
+            0,
+            baseline_eval_mask,
+        )
+
+        hard_rank_details = genrep_domain_normalized_details(
+            source_small_bank,
+            target_official_bank,
+            X_test,
+            knn_k=1,
+        )
+        hard_scores = hard_rank_details['scores']
+        hard_order = normal_idx[np.argsort(-hard_scores[normal_idx])]
+        selected_hard_idx = hard_order[:hard_K_used]
+        selected_set = set(selected_hard_idx.tolist())
+        hard_source_idx = selected_hard_idx[test_is_source[selected_hard_idx]]
+        hard_target_idx = selected_hard_idx[~test_is_source[selected_hard_idx]]
+
+        for rank, test_idx in enumerate(hard_order, start=1):
+            selected = test_idx in selected_set
+            domain = test_domains[test_idx]
+            all_machines_hard_rows.append({
+                'machine': class_name,
+                'rank': rank,
+                'file_path': test_files[test_idx],
+                'section_id': section_id_from_file(test_files[test_idx]),
+                'domain': domain,
+                'score': hard_scores[test_idx],
+                'selected_for_hard_memory': selected,
+                'added_to_bank': selected,
+                'bank_type': domain if selected else pd.NA,
+                'excluded_from_eval': selected,
+            })
+
+        source_refined_parts = [source_small_bank]
+        target_refined_parts = [target_official_bank]
+        if len(hard_source_idx) > 0:
+            source_refined_parts.append(X_test[hard_source_idx])
+        if len(hard_target_idx) > 0:
+            target_refined_parts.append(X_test[hard_target_idx])
+        source_refined_bank = np.concatenate(source_refined_parts, axis=0)
+        target_refined_original = np.concatenate(target_refined_parts, axis=0)
+        target_refined_bank, num_target_mixed = build_all_machine_target_with_mixup(
+            source_refined_bank,
+            target_refined_original,
+            1,
+        )
+        refined_eval_mask = np.ones(len(y_test), dtype=bool)
+        refined_eval_mask[selected_hard_idx] = False
+        refined_row = make_all_machine_row(
+            'refined_100src_hard40_mix1',
+            True,
+            source_count_requested,
+            source_count_used,
+            hard_K_requested,
+            hard_K_used,
+            len(hard_source_idx),
+            len(hard_target_idx),
+            1,
+            source_refined_bank,
+            target_refined_original,
+            target_refined_bank,
+            num_target_mixed,
+            refined_eval_mask,
+        )
+
+        refined_row['delta_AUC'] = refined_row['AUC'] - baseline_row['AUC']
+        refined_row['delta_pAUC'] = refined_row['pAUC'] - baseline_row['pAUC']
+        refined_row['delta_Recall@5%FPR'] = refined_row['Recall@5%FPR'] - baseline_row['Recall@5%FPR']
+        refined_row['memory_reduction_ratio'] = 1 - refined_row['relative_memory_cost_vs_baseline_full']
+        baseline_row['delta_AUC'] = 0.0
+        baseline_row['delta_pAUC'] = 0.0
+        baseline_row['delta_Recall@5%FPR'] = 0.0
+        baseline_row['memory_reduction_ratio'] = 0.0
+        all_machines_best_rows.extend([baseline_row, refined_row])
+
+        print(f'\nAll-machine refined sanity: {class_name}')
+        print(f'official source normal count: {len(source_train_idx)}')
+        print(f'official target normal count: {len(target_train_idx)}')
+        print(f'test normal count: {len(normal_idx)}')
+        print(f'test anomaly count: {len(anomaly_idx)}')
+        print(f'hard_K_used: {hard_K_used}')
+        print(f'hard source count: {len(hard_source_idx)}')
+        print(f'hard target count: {len(hard_target_idx)}')
+        print(f'memory vectors baseline: {baseline_row["num_memory_vectors"]}')
+        print(f'memory vectors refined: {refined_row["num_memory_vectors"]}')
+        print(f'pAUC baseline/refined: {baseline_row["pAUC"]} / {refined_row["pAUC"]}')
+        print(f'Recall@5%FPR baseline/refined: {baseline_row["Recall@5%FPR"]} / {refined_row["Recall@5%FPR"]}')
+        continue
 
     if args.hard_normal_diagnostics:
         layer_idx = args.layer_filter - 1
@@ -2811,6 +3059,87 @@ for class_name in machine_names:
             encoding='utf-8', index=False, header=False)
         results_dec_best.to_csv(sub_path_mb + '/decision_result_' + class_name + '_section_00' + '_test.csv',
             encoding='utf-8', index=False, header=False)
+
+if args.all_machines_best_refined:
+    os.makedirs('results', exist_ok=True)
+    results_df = pd.DataFrame(all_machines_best_rows)
+    if len(results_df) == 0:
+        raise ValueError('No machine rows were produced for --all_machines_best_refined')
+
+    ordered_columns = [
+        'machine',
+        'variant',
+        'oracle_ablation',
+        'source_count_requested',
+        'source_count_used',
+        'official_target_count',
+        'hard_K_requested',
+        'hard_K_used',
+        'hard_source_count',
+        'hard_target_count',
+        'mix_Ks',
+        'knn_k',
+        'num_source_normals',
+        'num_target_original',
+        'num_target_mixed',
+        'num_memory_vectors',
+        'relative_memory_cost_vs_baseline_full',
+        'num_test_normals_eval',
+        'num_test_anomalies_eval',
+        'AUC',
+        'pAUC',
+        'Recall@1%FPR',
+        'Recall@5%FPR',
+        'Recall@10%FPR',
+        'FPR@90%Recall',
+        'FPR@95%Recall',
+        'score_gap',
+        'standardized_gap',
+        'delta_AUC',
+        'delta_pAUC',
+        'delta_Recall@5%FPR',
+        'memory_reduction_ratio',
+    ]
+    results_df = results_df[ordered_columns]
+
+    macro_rows = []
+    numeric_columns = [col for col in ordered_columns if col not in ['machine', 'variant', 'oracle_ablation']]
+    for variant_name, variant_df in results_df.groupby('variant', sort=False):
+        macro_row = {
+            'machine': 'macro_mean',
+            'variant': variant_name,
+            'oracle_ablation': bool(variant_df['oracle_ablation'].iloc[0]),
+        }
+        for col in numeric_columns:
+            macro_row[col] = pd.to_numeric(variant_df[col], errors='coerce').mean()
+        macro_rows.append(macro_row)
+    output_df = pd.concat([results_df, pd.DataFrame(macro_rows)[ordered_columns]], ignore_index=True)
+
+    hard_df = pd.DataFrame(all_machines_hard_rows)
+    hard_columns = [
+        'machine',
+        'rank',
+        'file_path',
+        'section_id',
+        'domain',
+        'score',
+        'selected_for_hard_memory',
+        'added_to_bank',
+        'bank_type',
+        'excluded_from_eval',
+    ]
+    hard_df = hard_df[hard_columns] if len(hard_df) > 0 else pd.DataFrame(columns=hard_columns)
+
+    output_path = 'results/all_machines_best_refined_vs_baseline_layer5.csv'
+    hard_path = 'results/all_machines_hard_normals_selected_layer5.csv'
+    output_df.to_csv(output_path, index=False)
+    hard_df.to_csv(hard_path, index=False)
+    print('\nAll machines best refined vs baseline')
+    print(output_df.to_string(index=False))
+    print(f"Save all-machine comparison to {output_path}")
+    print(f"Save selected hard-normal details to {hard_path}")
+    print(f"Save log to {save_dir}")
+    raise SystemExit
 
 if args.frame_level_comparison:
     os.makedirs('results', exist_ok=True)
