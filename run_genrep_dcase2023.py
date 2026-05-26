@@ -11,6 +11,9 @@ from src.datasets.audio_dataset import AudioDataset
 import torch 
 from torch.utils.data import DataLoader
 from sklearn.metrics import roc_auc_score, roc_curve, precision_recall_curve
+from sklearn.decomposition import PCA
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import StandardScaler
 
 import argparse
 
@@ -30,11 +33,12 @@ parser.add_argument('--save_path', type=str, default='train_features', help='pat
 parser.add_argument('--n_mix_support', type=int, default=None, help='Number of support samples to mix')
 parser.add_argument('--alpha', type=float, default=0.90, help='Alpha value for mixup')
 parser.add_argument('--save_official', action="store_true", default=False, help='Save official submission files')
-parser.add_argument('--scoring_mode', type=str, default='clip_level', choices=['clip_level', 'frame_level'], help='Clip-level or frame-level test scoring')
+parser.add_argument('--scoring_mode', type=str, default='clip_level', choices=['clip_level', 'frame_level', 'mahalanobis_pca'], help='Clip-level, frame-level, or PCA-Mahalanobis scoring')
 parser.add_argument('--frame_aggregation', type=str, default='max', choices=['max', 'p90', 'p95', 'mean'], help='Frame-level score aggregation')
 parser.add_argument('--machine_filter', type=str, default=None, help='Optional single machine to evaluate')
 parser.add_argument('--layer_filter', type=int, default=None, help='Optional single 1-based layer to score')
 parser.add_argument('--frame_level_comparison', action="store_true", default=False, help='Run grinder/layer-4 temporal baseline vs frame-level comparison')
+parser.add_argument('--mahalanobis_pca_comparison', action="store_true", default=False, help='Run grinder/layer-4 temporal kNN split baseline vs PCA-Mahalanobis comparison')
 
 args = parser.parse_args()
 if args.frame_level_comparison:
@@ -45,6 +49,15 @@ if args.frame_level_comparison:
     args.n_mix_support = None
     args.machine_filter = 'grinder'
     args.layer_filter = 4
+if args.mahalanobis_pca_comparison:
+    args.model_name = 'beats_ft1'
+    args.top_k = 1
+    args.temporal_pooling = True
+    args.spectral_pooling = False
+    args.n_mix_support = None
+    args.machine_filter = 'grinder'
+    args.layer_filter = 4
+    args.scoring_mode = 'mahalanobis_pca'
 
 model_name = args.model_name
 pt_model_dir = args.pretrained_model_dir
@@ -58,10 +71,10 @@ train_split = args.train_split
 top_k = args.top_k
 batch_size = args.batch_size
 pooling_feature = None
-temporal_pooling = args.temporal_pooling or args.scoring_mode == 'frame_level' or args.frame_level_comparison
+temporal_pooling = args.temporal_pooling or args.scoring_mode in ['frame_level', 'mahalanobis_pca'] or args.frame_level_comparison or args.mahalanobis_pca_comparison
 spectral_pooling = args.spectral_pooling
-if (args.scoring_mode == 'frame_level' or args.frame_level_comparison) and spectral_pooling:
-    raise ValueError('frame_level scoring uses temporal-pooled train memory and is incompatible with --spectral_pooling')
+if (args.scoring_mode in ['frame_level', 'mahalanobis_pca'] or args.frame_level_comparison or args.mahalanobis_pca_comparison) and spectral_pooling:
+    raise ValueError('frame_level and mahalanobis_pca scoring use temporal-pooled train memory and are incompatible with --spectral_pooling')
 if temporal_pooling:
     pooling_feature = "temporal"
 elif spectral_pooling:
@@ -76,10 +89,12 @@ frame_aggregation = args.frame_aggregation
 layer_filter = args.layer_filter
 
 scoring_condition = ''
-if scoring_mode == 'frame_level' or args.frame_level_comparison:
+if scoring_mode in ['frame_level', 'mahalanobis_pca'] or args.frame_level_comparison or args.mahalanobis_pca_comparison:
     scoring_condition = f'_scoring{scoring_mode}_frameagg{frame_aggregation}'
 if args.frame_level_comparison:
     scoring_condition = '_frame_level_comparison'
+if args.mahalanobis_pca_comparison:
+    scoring_condition = '_mahalanobis_pca_comparison'
 log_condition = f'DNASD_model_name{model_name}_topk{top_k}_trainsplit{train_split}_evalsplit{eval_split}_pooling{pooling_feature}_n_mix_support{n_mix_support}_alpha{alpha}{scoring_condition}'
 save_dir = f"out/{dataset_name}_test/patch_diff_{model_name}/{log_condition}/log_{time.strftime('%Y%m%d-%H%M%S')}"
 os.makedirs(save_dir, exist_ok=True)
@@ -231,6 +246,69 @@ def compute_knn_scores(train_all_lasts, test_all_lasts, mode, aggregation):
     value_source = torch.mean(topk_value_source, 1).cpu().detach().numpy()
     value_target = torch.mean(topk_value_target, 1).cpu().detach().numpy()
     return value_source, value_target, topk_indexes
+
+
+def knn_scores_full_bank(memory_bank, samples):
+    dist_matrix = calc_dist_matrix(
+        torch.as_tensor(samples, dtype=torch.float32),
+        torch.as_tensor(memory_bank, dtype=torch.float32),
+    )
+    topk_value, _ = torch.topk(dist_matrix, k=top_k, dim=1, largest=False)
+    return torch.mean(topk_value, 1).cpu().detach().numpy()
+
+
+def fit_mahalanobis_pca(X_fit, pca_dim):
+    scaler = StandardScaler()
+    X_fit_scaled = scaler.fit_transform(X_fit)
+    pca = PCA(n_components=pca_dim, random_state=0)
+    Z_fit = pca.fit_transform(X_fit_scaled)
+    mu = Z_fit.mean(axis=0)
+    var = Z_fit.var(axis=0) + 1e-6
+    return scaler, pca, mu, var
+
+
+def mahalanobis_pca_scores(X, scaler, pca, mu, var):
+    z = pca.transform(scaler.transform(X))
+    return np.sum(((z - mu) ** 2) / var, axis=1)
+
+
+def conformal_threshold(cal_scores, alpha):
+    cal_scores = np.sort(cal_scores)
+    n = len(cal_scores)
+    k = int(np.ceil((n + 1) * (1 - alpha)))
+    k = min(max(k, 1), n)
+    return cal_scores[k - 1]
+
+
+def threshold_metrics(gt_list, scores, threshold):
+    gt_list = np.asarray(gt_list).astype(bool)
+    pred = np.asarray(scores) > threshold
+    tp = np.sum(pred & gt_list)
+    fp = np.sum(pred & ~gt_list)
+    tn = np.sum(~pred & ~gt_list)
+    fn = np.sum(~pred & gt_list)
+    precision = tp / (tp + fp + np.finfo(float).eps)
+    recall = tp / (tp + fn + np.finfo(float).eps)
+    fpr = fp / (fp + tn + np.finfo(float).eps)
+    f1 = (2 * precision * recall) / (precision + recall + np.finfo(float).eps)
+    return fpr, recall, precision, f1
+
+
+def ranking_row(variant, gt_list, scores):
+    metrics = eval_score(gt_list, scores)
+    if metrics['auc'] < 0.5:
+        print("WARNING: AUC below 0.5. Check score direction or model failure.")
+    return {
+        'variant': variant,
+        'AUC': metrics['auc'],
+        'pAUC': metrics['pauc'],
+        'Recall@1%FPR': metrics['recall_at_1_fpr'],
+        'Recall@5%FPR': metrics['recall_at_5_fpr'],
+        'Recall@10%FPR': metrics['recall_at_10_fpr'],
+        'FPR@90%Recall': metrics['fpr_at_90_recall'],
+        'FPR@95%Recall': metrics['fpr_at_95_recall'],
+        'score_gap': metrics['score_gap'],
+    }
 
 
 device = "cuda"
@@ -420,6 +498,88 @@ for class_name in machine_names:
 
     gt_source = gt_list[(source_list_machine == True) | (gt_list != 0)]
     gt_target = gt_list[(source_list_machine == False) | (gt_list != 0)]
+
+    if args.mahalanobis_pca_comparison:
+        layer_idx = args.layer_filter - 1
+        X_train = train_feature_layers[layer_idx].numpy()
+        X_test = test_features_by_kind['clip_level'][layer_idx].numpy()
+        train_indices = np.arange(X_train.shape[0])
+        train_domains = np.asarray(getattr(train_dataset, 'source_list', []))
+        stratify = train_domains if len(train_domains) == len(train_indices) else None
+        fit_idx, cal_idx = train_test_split(
+            train_indices,
+            test_size=0.2,
+            random_state=0,
+            stratify=stratify,
+        )
+        X_fit = X_train[fit_idx]
+        X_cal = X_train[cal_idx]
+
+        print(f'Number of fit clips: {len(fit_idx)}')
+        print(f'Number of calibration clips: {len(cal_idx)}')
+        print(f'Number of test normal clips: {np.sum(gt_list == 0)}')
+        print(f'Number of test anomaly clips: {np.sum(gt_list != 0)}')
+
+        ranking_rows = []
+        conformal_rows = []
+
+        variant = 'baseline_temporal_knn_split'
+        cal_scores = knn_scores_full_bank(X_fit, X_cal)
+        test_scores = knn_scores_full_bank(X_fit, X_test)
+        ranking_rows.append(ranking_row(variant, gt_list, test_scores))
+        print(f'{variant} mean normal score: {np.mean(test_scores[gt_list == 0])}')
+        print(f'{variant} mean anomaly score: {np.mean(test_scores[gt_list != 0])}')
+        for alpha_value in [0.01, 0.05, 0.10]:
+            threshold = conformal_threshold(cal_scores, alpha_value)
+            test_fpr, test_recall, test_precision, test_f1 = threshold_metrics(gt_list, test_scores, threshold)
+            conformal_rows.append({
+                'variant': variant,
+                'alpha': alpha_value,
+                'threshold': threshold,
+                'test_FPR': test_fpr,
+                'test_recall': test_recall,
+                'test_precision': test_precision,
+                'test_F1': test_f1,
+            })
+
+        for pca_dim in [32, 64, 128, 256]:
+            variant = f'maha_pca{pca_dim}'
+            scaler, pca, mu, var = fit_mahalanobis_pca(X_fit, pca_dim)
+            cal_scores = mahalanobis_pca_scores(X_cal, scaler, pca, mu, var)
+            test_scores = mahalanobis_pca_scores(X_test, scaler, pca, mu, var)
+            print(f'{variant} PCA explained variance ratio sum: {np.sum(pca.explained_variance_ratio_)}')
+            print(f'{variant} mean normal score: {np.mean(test_scores[gt_list == 0])}')
+            print(f'{variant} mean anomaly score: {np.mean(test_scores[gt_list != 0])}')
+            ranking_rows.append(ranking_row(variant, gt_list, test_scores))
+            for alpha_value in [0.01, 0.05, 0.10]:
+                threshold = conformal_threshold(cal_scores, alpha_value)
+                test_fpr, test_recall, test_precision, test_f1 = threshold_metrics(gt_list, test_scores, threshold)
+                conformal_rows.append({
+                    'variant': variant,
+                    'alpha': alpha_value,
+                    'threshold': threshold,
+                    'test_FPR': test_fpr,
+                    'test_recall': test_recall,
+                    'test_precision': test_precision,
+                    'test_F1': test_f1,
+                })
+
+        os.makedirs('results', exist_ok=True)
+        ranking_df = pd.DataFrame(ranking_rows)
+        conformal_df = pd.DataFrame(conformal_rows)
+        ranking_path = 'results/mahalanobis_pca_grinder_layer4_ranking.csv'
+        conformal_path = 'results/mahalanobis_pca_grinder_layer4_conformal.csv'
+        ranking_df.to_csv(ranking_path, index=False)
+        conformal_df.to_csv(conformal_path, index=False)
+        print('\nPCA-Mahalanobis ranking metrics: grinder layer 4')
+        print(ranking_df.to_string(index=False))
+        print('\nPCA-Mahalanobis conformal metrics: grinder layer 4')
+        print(conformal_df.to_string(index=False))
+        print(f"Save ranking comparison to {ranking_path}")
+        print(f"Save conformal comparison to {conformal_path}")
+        print(f"Save log to {save_dir}")
+        raise SystemExit
+
     results_an = pd.DataFrame()
     results_an['output1'] = [f.split('/')[-1] for f in test_dataset.file_list]
     results_dec = pd.DataFrame()
