@@ -30,8 +30,22 @@ parser.add_argument('--save_path', type=str, default='train_features', help='pat
 parser.add_argument('--n_mix_support', type=int, default=None, help='Number of support samples to mix')
 parser.add_argument('--alpha', type=float, default=0.90, help='Alpha value for mixup')
 parser.add_argument('--save_official', action="store_true", default=False, help='Save official submission files')
+parser.add_argument('--scoring_mode', type=str, default='clip_level', choices=['clip_level', 'frame_level'], help='Clip-level or frame-level test scoring')
+parser.add_argument('--frame_aggregation', type=str, default='max', choices=['max', 'p90', 'p95', 'mean'], help='Frame-level score aggregation')
+parser.add_argument('--machine_filter', type=str, default=None, help='Optional single machine to evaluate')
+parser.add_argument('--layer_filter', type=int, default=None, help='Optional single 1-based layer to score')
+parser.add_argument('--frame_level_comparison', action="store_true", default=False, help='Run grinder/layer-4 temporal baseline vs frame-level comparison')
 
 args = parser.parse_args()
+if args.frame_level_comparison:
+    args.model_name = 'beats_ft1'
+    args.top_k = 1
+    args.temporal_pooling = True
+    args.spectral_pooling = False
+    args.n_mix_support = None
+    args.machine_filter = 'grinder'
+    args.layer_filter = 4
+
 model_name = args.model_name
 pt_model_dir = args.pretrained_model_dir
 if model_name.lower() == "beats_ft1":
@@ -44,8 +58,10 @@ train_split = args.train_split
 top_k = args.top_k
 batch_size = args.batch_size
 pooling_feature = None
-temporal_pooling = args.temporal_pooling
+temporal_pooling = args.temporal_pooling or args.scoring_mode == 'frame_level' or args.frame_level_comparison
 spectral_pooling = args.spectral_pooling
+if (args.scoring_mode == 'frame_level' or args.frame_level_comparison) and spectral_pooling:
+    raise ValueError('frame_level scoring uses temporal-pooled train memory and is incompatible with --spectral_pooling')
 if temporal_pooling:
     pooling_feature = "temporal"
 elif spectral_pooling:
@@ -55,8 +71,16 @@ audio_length = args.audio_length
 n_mix_support = args.n_mix_support
 alpha = args.alpha
 save_official = args.save_official
+scoring_mode = args.scoring_mode
+frame_aggregation = args.frame_aggregation
+layer_filter = args.layer_filter
 
-log_condition = f'DNASD_model_name{model_name}_topk{top_k}_trainsplit{train_split}_evalsplit{eval_split}_pooling{pooling_feature}_n_mix_support{n_mix_support}_alpha{alpha}'
+scoring_condition = ''
+if scoring_mode == 'frame_level' or args.frame_level_comparison:
+    scoring_condition = f'_scoring{scoring_mode}_frameagg{frame_aggregation}'
+if args.frame_level_comparison:
+    scoring_condition = '_frame_level_comparison'
+log_condition = f'DNASD_model_name{model_name}_topk{top_k}_trainsplit{train_split}_evalsplit{eval_split}_pooling{pooling_feature}_n_mix_support{n_mix_support}_alpha{alpha}{scoring_condition}'
 save_dir = f"out/{dataset_name}_test/patch_diff_{model_name}/{log_condition}/log_{time.strftime('%Y%m%d-%H%M%S')}"
 os.makedirs(save_dir, exist_ok=True)
 
@@ -126,13 +150,87 @@ def calc_dist_matrix(x, y):
 # ======== evaluation function ========
 def eval_score(gt_list, scores):
     gt_list = np.asarray(gt_list)
+    scores = np.asarray(scores)
     fpr, tpr, _ = roc_curve(gt_list, scores)
     img_roc_auc = roc_auc_score(gt_list, scores)
     pauc = roc_auc_score(gt_list, scores, max_fpr=0.1)
     precision, recall, thresholds = precision_recall_curve(gt_list, scores)
     f1_scores = (2 * precision * recall) / (precision + recall + np.finfo(float).eps)
     idx = np.argmax(f1_scores)
-    return img_roc_auc, pauc, f1_scores[idx]
+    normal_scores = scores[gt_list == 0]
+    anomaly_scores = scores[gt_list != 0]
+    return {
+        'auc': img_roc_auc,
+        'pauc': pauc,
+        'f1': f1_scores[idx],
+        'recall_at_1_fpr': np.max(tpr[fpr <= 0.01]) if np.any(fpr <= 0.01) else 0.0,
+        'recall_at_5_fpr': np.max(tpr[fpr <= 0.05]) if np.any(fpr <= 0.05) else 0.0,
+        'recall_at_10_fpr': np.max(tpr[fpr <= 0.10]) if np.any(fpr <= 0.10) else 0.0,
+        'fpr_at_90_recall': np.min(fpr[tpr >= 0.90]) if np.any(tpr >= 0.90) else 1.0,
+        'fpr_at_95_recall': np.min(fpr[tpr >= 0.95]) if np.any(tpr >= 0.95) else 1.0,
+        'score_gap': np.mean(anomaly_scores) - np.mean(normal_scores),
+    }
+
+
+def aggregate_frame_scores(frame_scores, aggregation):
+    if aggregation == 'max':
+        return frame_scores.max(dim=1).values
+    if aggregation == 'p90':
+        return torch.quantile(frame_scores, 0.90, dim=1)
+    if aggregation == 'p95':
+        return torch.quantile(frame_scores, 0.95, dim=1)
+    if aggregation == 'mean':
+        return frame_scores.mean(dim=1)
+    raise ValueError(f'Unsupported frame aggregation: {aggregation}')
+
+
+def compute_knn_scores(train_all_lasts, test_all_lasts, mode, aggregation):
+    if mode == 'frame_level' and aggregation != 'mean':
+        n_clips, n_frames = test_all_lasts.shape[:2]
+        test_frames = test_all_lasts.reshape(n_clips * n_frames, -1)
+        dist_matrix = calc_dist_matrix(test_frames, torch.flatten(train_all_lasts, 1))
+        source_dist = dist_matrix[:, :990]
+        target_dist = dist_matrix[:, 990:]
+
+        topk_value_source, topk_index_source = torch.topk(source_dist, k=top_k, dim=1, largest=False)
+        topk_value_target, topk_index_target = torch.topk(target_dist, k=top_k, dim=1, largest=False)
+        topk_index_target = topk_index_target + 990
+
+        value_source_frames = torch.mean(topk_value_source, 1).reshape(n_clips, n_frames)
+        value_target_frames = torch.mean(topk_value_target, 1).reshape(n_clips, n_frames)
+        value_source = aggregate_frame_scores(value_source_frames, aggregation).cpu().detach().numpy()
+        value_target = aggregate_frame_scores(value_target_frames, aggregation).cpu().detach().numpy()
+
+        if aggregation == 'max':
+            frame_indices = torch.minimum(value_source_frames, value_target_frames).argmax(dim=1)
+            topk_indexes_frames = torch.cat([topk_index_source, topk_index_target], 1).reshape(n_clips, n_frames, -1)
+            topk_indexes = topk_indexes_frames[torch.arange(n_clips), frame_indices]
+        else:
+            topk_indexes = None
+        print(f"source_dist.size(): {source_dist.size()}")
+        print(f"target_dist.size(): {target_dist.size()}")
+        return value_source, value_target, topk_indexes
+
+    if mode == 'frame_level' and aggregation == 'mean':
+        # Sanity-check path: score the mean frame embedding, matching temporal-pooling baseline.
+        test_all_lasts = test_all_lasts.mean(1)
+
+    dist_matrix = calc_dist_matrix(torch.flatten(test_all_lasts, 1),
+                                torch.flatten(train_all_lasts, 1))
+    
+    source_dist = dist_matrix[:, :990]
+    target_dist = dist_matrix[:, 990:]
+    print(f"source_dist.size(): {source_dist.size()}")
+    print(f"target_dist.size(): {target_dist.size()}")
+
+    topk_value_source, topk_index_source = torch.topk(source_dist, k=top_k, dim=1, largest=False)
+    topk_value_target, topk_index_target = torch.topk(target_dist, k=top_k, dim=1, largest=False)
+    topk_index_target = topk_index_target + 990
+
+    topk_indexes = torch.cat([topk_index_source, topk_index_target], 1)
+    value_source = torch.mean(topk_value_source, 1).cpu().detach().numpy()
+    value_target = torch.mean(topk_value_target, 1).cpu().detach().numpy()
+    return value_source, value_target, topk_indexes
 
 
 device = "cuda"
@@ -141,11 +239,32 @@ model.eval()
 
 df_log = pd.DataFrame()
 df_log_wo_norm = pd.DataFrame()
+comparison_rows = []
+if args.frame_level_comparison:
+    score_variants = [
+        {'variant': 'baseline_temporal', 'mode': 'clip_level', 'aggregation': None, 'needs_frame_features': False},
+        {'variant': 'frame_max', 'mode': 'frame_level', 'aggregation': 'max', 'needs_frame_features': True},
+        {'variant': 'frame_p90', 'mode': 'frame_level', 'aggregation': 'p90', 'needs_frame_features': True},
+        {'variant': 'frame_p95', 'mode': 'frame_level', 'aggregation': 'p95', 'needs_frame_features': True},
+        {'variant': 'frame_mean', 'mode': 'frame_level', 'aggregation': 'mean', 'needs_frame_features': True},
+    ]
+elif scoring_mode == 'frame_level':
+    score_variants = [
+        {'variant': f'frame_{frame_aggregation}', 'mode': 'frame_level', 'aggregation': frame_aggregation, 'needs_frame_features': True},
+    ]
+else:
+    score_variants = [
+        {'variant': 'baseline_temporal' if temporal_pooling else f'{pooling_feature}_clip', 'mode': 'clip_level', 'aggregation': None, 'needs_frame_features': False},
+    ]
 
 from sklearn.preprocessing import LabelEncoder
 
 # ======= Evaluation =======
 machine_names = np.unique(train_data["machine_names"])
+if args.machine_filter is not None:
+    machine_names = np.array([m for m in machine_names if m == args.machine_filter])
+    if len(machine_names) == 0:
+        raise ValueError(f'Machine filter did not match any machine: {args.machine_filter}')
 print(f'machine names: {machine_names}')
 
 for class_name in machine_names:
@@ -224,56 +343,69 @@ for class_name in machine_names:
             train_feature_layers = pickle.load(f)
         print(f"train_all_lasts.size(): {train_feature_layers.size()}")
 
-    gt_list = []
-    test_outputs = []
-    test_feature_layers = []
-    test_all_lasts = []
+    def load_or_extract_test_features(use_frame_level):
+        gt_list_local = []
+        test_feature_layers_local = []
+        save_dir_path = f"temp_{dataset_name}_{eval_split}"
+        os.makedirs(os.path.join(save_path, save_dir_path), exist_ok=True)
+        test_cache_key = 'temporal_frame_level' if use_frame_level else pooling_feature
+        test_feature_filepath = os.path.join(save_path, save_dir_path, f'{eval_split}_{test_cache_key}_%s.pkl' % class_name)
 
-    save_dir_path = f"temp_{dataset_name}_{eval_split}"
-    os.makedirs(os.path.join(save_path, save_dir_path), exist_ok=True)
-    test_feature_filepath = os.path.join(save_path, save_dir_path, f'{eval_split}_{pooling_feature}_%s.pkl' % class_name)
+        if not os.path.exists(test_feature_filepath):
+            # extract test set features
+            for batch in tqdm(test_dataloader, '| feature extraction | test | %s |' % class_name):
+                x = batch['input']
+                x = x.to(device)
+                bs = x.size(0)
+                y = batch['label']
+                gt_list_local.extend(y.cpu().detach().numpy())
+                padding_mask = torch.zeros(x.shape).bool()
+                padding_mask = padding_mask.to(device)
 
-    if not os.path.exists(test_feature_filepath):
-        # extract test set features
-        for batch in tqdm(test_dataloader, '| feature extraction | test | %s |' % class_name):
-            x = batch['input']
-            x = x.to(device)
-            bs = x.size(0)
-            y = batch['label']
-            gt_list.extend(y.cpu().detach().numpy())
-            padding_mask = torch.zeros(x.shape).bool()
-            padding_mask = padding_mask.to(device)
+                # forward
+                with torch.no_grad():
+                    _, _, attns = model.extract_features(x, padding_mask=padding_mask, need_weights=True, layer=11)
 
-            # forward
-            with torch.no_grad():
-                _, _, attns = model.extract_features(x, padding_mask=padding_mask, need_weights=True, layer=11)
+                # pick pooling technique
+                if use_frame_level:
+                    test_out_layers = [f_layer[0].transpose(0, 1).reshape(bs, 62, -1).cpu().unsqueeze(0) for f_layer in attns][1:]
+                elif temporal_pooling:
+                    test_out_layers = [f_layer[0].transpose(0, 1).reshape(bs, 62, 8, -1).mean(1).cpu().unsqueeze(0) for f_layer in attns][1:] # skip the first pass: 12, bs, 496, 768 -> 12, bs, 768
+                elif spectral_pooling:
+                    test_out_layers = [f_layer[0].transpose(0, 1).reshape(bs, 62, 8, -1).mean(2).cpu().unsqueeze(0) for f_layer in attns][1:] # skip the first pass: 12, bs, 496, 768 -> 12, bs, 768
+                else:
+                    test_out_layers = [f_layer[0].transpose(0, 1).mean(1).cpu().unsqueeze(0) for f_layer in attns][1:] # skip the first pass: 12, bs, 496, 768 -> 12, bs, 768
+                test_feature_layers_local.append(torch.cat(test_out_layers, 0))
+                
+            torch.cuda.empty_cache()
 
-            # pick pooling technique
-            if temporal_pooling:
-                test_out_layers = [f_layer[0].transpose(0, 1).reshape(bs, 62, 8, -1).mean(1).cpu().unsqueeze(0) for f_layer in attns][1:] # skip the first pass: 12, bs, 496, 768 -> 12, bs, 768
-            elif spectral_pooling:
-                test_out_layers = [f_layer[0].transpose(0, 1).reshape(bs, 62, 8, -1).mean(2).cpu().unsqueeze(0) for f_layer in attns][1:] # skip the first pass: 12, bs, 496, 768 -> 12, bs, 768
-            else:
-                test_out_layers = [f_layer[0].transpose(0, 1).mean(1).cpu().unsqueeze(0) for f_layer in attns][1:] # skip the first pass: 12, bs, 496, 768 -> 12, bs, 768
-            test_feature_layers.append(torch.cat(test_out_layers, 0))
-            
-        torch.cuda.empty_cache()
+            test_feature_layers_local = torch.cat(test_feature_layers_local, 1)
+            if not use_frame_level:
+                test_feature_layers_local = test_feature_layers_local.flatten(2)
+            print(f"test_all_lasts.size(): {test_feature_layers_local.size()}")
+            # save extracted feature
+            print(f'save test set feature to: {test_feature_filepath}')
+            with open(test_feature_filepath, 'wb') as f:
+                pickle.dump(test_feature_layers_local, f)
+        else:
+            print('load test set feature from: %s' % test_feature_filepath)
+            with open(test_feature_filepath, 'rb') as f:
+                test_feature_layers_local = pickle.load(f)
+            print(f"test_all_lasts.size(): {test_feature_layers_local.size()}")
+            # get ground truth
+            for batch in test_dataloader:
+                y = batch['label']
+                gt_list_local.extend(y.cpu().detach().numpy())
+        return test_feature_layers_local, gt_list_local
 
-        test_feature_layers = torch.cat(test_feature_layers, 1).flatten(2)
-        print(f"test_all_lasts.size(): {test_feature_layers.size()}")
-        # save extracted feature
-        print(f'save test set feature to: {test_feature_filepath}')
-        with open(test_feature_filepath, 'wb') as f:
-            pickle.dump(test_feature_layers, f)
-    else:
-        print('load test set feature from: %s' % test_feature_filepath)
-        with open(test_feature_filepath, 'rb') as f:
-            test_feature_layers = pickle.load(f)
-        print(f"train_all_lasts.size(): {test_feature_layers.size()}")
-        # get ground truth
-        for batch in test_dataloader:
-            y = batch['label']
-            gt_list.extend(y.cpu().detach().numpy())
+    test_features_by_kind = {}
+    gt_list = None
+    if any(v['needs_frame_features'] for v in score_variants):
+        test_features_by_kind['frame_level'], gt_list = load_or_extract_test_features(True)
+    if any(not v['needs_frame_features'] for v in score_variants):
+        test_features_by_kind['clip_level'], gt_list = load_or_extract_test_features(False)
+    if gt_list is None:
+        gt_list = []
 
     root_path = "./"
     if eval_split == 'test':
@@ -294,225 +426,257 @@ for class_name in machine_names:
     results_dec['output1'] = [f.split('/')[-1] for f in test_dataset.file_list]
     best_score = 0
     best_layer = None
-    for num_layer, (train_all_lasts, test_all_lasts) in enumerate(zip(train_feature_layers, test_feature_layers)):
-        print(f' layer {num_layer+1}')
+    for score_variant in score_variants:
+        variant_name = score_variant['variant']
+        variant_mode = score_variant['mode']
+        variant_aggregation = score_variant['aggregation']
+        feature_kind = 'frame_level' if score_variant['needs_frame_features'] else 'clip_level'
+        test_feature_layers = test_features_by_kind[feature_kind]
+        print(f'variant: {variant_name}')
 
-        augmented_target_samples = []
-        if n_mix_support is not None:
-            source_train_features = train_all_lasts[:990]
-            target_train_features = train_all_lasts[990:]
+        for num_layer, (train_all_lasts, test_all_lasts) in enumerate(zip(train_feature_layers, test_feature_layers)):
+            if layer_filter is not None and num_layer + 1 != layer_filter:
+                continue
+            print(f' layer {num_layer+1}')
 
-            # Compute distance matrix between target and source features
-            ST_dist_matrix = calc_dist_matrix(
-                torch.flatten(target_train_features, 1),
-                torch.flatten(source_train_features, 1)
+            augmented_target_samples = []
+            if n_mix_support is not None:
+                source_train_features = train_all_lasts[:990]
+                target_train_features = train_all_lasts[990:]
+
+                # Compute distance matrix between target and source features
+                ST_dist_matrix = calc_dist_matrix(
+                    torch.flatten(target_train_features, 1),
+                    torch.flatten(source_train_features, 1)
+                )
+
+                # Get top-k nearest source features for each target feature
+                topk_values, topk_indexes = torch.topk(ST_dist_matrix, k=n_mix_support, dim=1, largest=False)
+
+                # Perform mixup augmentation
+                for i, topk_index in enumerate(topk_indexes):
+                    nearest_sources = source_train_features[topk_index]
+                    mixed_samples = alpha * target_train_features[i] + (1 - alpha) * nearest_sources
+                    augmented_target_samples.append(mixed_samples)
+
+                # Stack augmented samples and update training features
+                augmented_target_samples = torch.cat(augmented_target_samples, dim=0)
+                print(f"augmented_target_samples: {augmented_target_samples.size()}")
+
+                train_all_lasts = torch.cat([train_all_lasts, augmented_target_samples], dim=0)
+
+            value_source, value_target, topk_indexes = compute_knn_scores(
+                train_all_lasts,
+                test_all_lasts,
+                variant_mode,
+                variant_aggregation,
             )
 
-            # Get top-k nearest source features for each target feature
-            topk_values, topk_indexes = torch.topk(ST_dist_matrix, k=n_mix_support, dim=1, largest=False)
+            # Standardize source and target scores
+            source_mean = np.mean(value_source)
+            source_std = np.std(value_source)
+            standardized_source_scores = (value_source - source_mean) / source_std
+            target_mean = np.mean(value_target)
+            target_std = np.std(value_target)
+            standardized_target_scores = (value_target - target_mean) / target_std
 
-            # Perform mixup augmentation
-            for i, topk_index in enumerate(topk_indexes):
-                nearest_sources = source_train_features[topk_index]
-                mixed_samples = alpha * target_train_features[i] + (1 - alpha) * nearest_sources
-                augmented_target_samples.append(mixed_samples)
-
-            # Stack augmented samples and update training features
-            augmented_target_samples = torch.cat(augmented_target_samples, dim=0)
-            print(f"augmented_target_samples: {augmented_target_samples.size()}")
-
-            train_all_lasts = torch.cat([train_all_lasts, augmented_target_samples], dim=0)
-
-        dist_matrix = calc_dist_matrix(torch.flatten(test_all_lasts, 1),
-                                    torch.flatten(train_all_lasts, 1))
-        
-        # create source and target memory banks
-        source_dist = dist_matrix[:, :990]       
-        target_dist = dist_matrix[:, 990:]
-        print(f"source_dist.size(): {source_dist.size()}")
-        print(f"target_dist.size(): {target_dist.size()}")
-
-        # implement soft scoring
-        topk_value_source, topk_index_source = torch.topk(source_dist, k=top_k, dim=1, largest=False)
-        topk_value_target, topk_index_target = torch.topk(target_dist, k=top_k, dim=1, largest=False)
-        topk_index_target = topk_index_target + 990
-
-        topk_indexes = torch.cat([topk_index_source, topk_index_target], 1)
-        value_source = torch.mean(topk_value_source, 1).cpu().detach().numpy()
-        value_target = torch.mean(topk_value_target, 1).cpu().detach().numpy()
-
-        # Standardize source and target scores
-        source_mean = np.mean(value_source)
-        source_std = np.std(value_source)
-        standardized_source_scores = (value_source - source_mean) / source_std
-        target_mean = np.mean(value_target)
-        target_std = np.std(value_target)
-        standardized_target_scores = (value_target - target_mean) / target_std
-
-        # with norm
-        # pick wheter the score from source or target
-        scores = np.minimum(standardized_source_scores, standardized_target_scores)
-        min_indices = np.argmin(np.stack((standardized_source_scores, standardized_target_scores), axis=-1), axis=-1)
-        topk_indexes_w_norm = topk_indexes[np.arange(topk_indexes.shape[0]), min_indices] # since now topk_indexes are concatenated, we need to find the correct index
-
-        # without norm
-        scores_wo_norm = np.minimum(value_source, value_target)
-        min_indices_wo_norm = np.argmin(np.stack((value_source, value_target), axis=-1), axis=-1)
-        topk_indexes_wo_norm = topk_indexes[np.arange(topk_indexes.shape[0]), min_indices_wo_norm]
-
-        # with norm
-        # by including anomalous sample of different domain, we pick the same threshold
-        score_source = scores[(source_list_machine == True) | (gt_list != 0)]
-        score_target = scores[(source_list_machine == False) | (gt_list != 0)]
-
-        auc_all, pauc_all, f1_all = eval_score(gt_list, scores)
-        auc_source, pauc_source, f1_source = eval_score(gt_source, score_source)
-        auc_target, pauc_target, f1_target = eval_score(gt_target, score_target)
-
-        official_score = hmean([auc_source, auc_target, pauc_all])
-
-        # without norm
-        score_source_wo_norm = scores_wo_norm[(source_list_machine == True) | (gt_list != 0)]
-        score_target_wo_norm = scores_wo_norm[(source_list_machine == False) | (gt_list != 0)]
-
-        auc_all_wo_norm, pauc_all_wo_norm, f1_all_wo_norm = eval_score(gt_list, scores_wo_norm)
-        auc_source_wo_norm, pauc_source_wo_norm, f1_source_wo_norm = eval_score(gt_source, score_source_wo_norm)
-        auc_target_wo_norm, pauc_target_wo_norm, f1_target_wo_norm = eval_score(gt_target, score_target_wo_norm)
-
-        official_score_wo_norm = hmean([auc_source_wo_norm, auc_target_wo_norm, pauc_all_wo_norm])
-
-        print('AUC: %.4f, PAUC: %.4f, F1: %.4f' % (auc_all, pauc_all, f1_all))
-        print('AUC source: %.4f, PAUC source: %.4f, F1 source: %.4f' % (auc_source, pauc_source, f1_source))
-        print('AUC target: %.4f, PAUC target: %.4f, F1 target: %.4f' % (auc_target, pauc_target, f1_target))
-
-        # ===== find the retrieval accuracy
-        # with norm
-        topk_indexes_source = topk_indexes_w_norm[source_list_machine]
-        topk_indexes_target = topk_indexes_w_norm[~source_list_machine]
-        source = 0
-        
-        if n_mix_support is not None:
-            acc_source = 0
-            acc_target = 0
-            acc_source_wo_norm = 0
-            acc_target_wo_norm = 0
-        else:
-            print(f'len topk indexes source: {len(topk_indexes_source)}')
-            for id, ix in enumerate(topk_indexes_source):
-                ret_name = train_dataset.file_list[ix].split('/')[-1]
-                # print(ix, ret_name)
-                if 'source' in ret_name:
-                    source+=1
-            acc_source = source / len(topk_indexes_source)
-
-            target = 0
-            print(f'len topk indexes target: {len(topk_indexes_target)}')
-            # print(topk_indexes_target)
-            for id, ix in enumerate(topk_indexes_target):
-                # print(f'ix: {ix}')
-                ret_name = train_dataset.file_list[ix].split('/')[-1]
-                # print(ix, ret_name)
-                if 'target' in ret_name:
-                    target+=1
-            acc_target = target / len(topk_indexes_target)
-            print(f'retrieval acc source: {acc_source}, target: {acc_target}')
+            # with norm
+            # pick whether the score from source or target
+            scores = np.minimum(standardized_source_scores, standardized_target_scores)
+            min_indices = np.argmin(np.stack((standardized_source_scores, standardized_target_scores), axis=-1), axis=-1)
+            topk_indexes_w_norm = None if topk_indexes is None else topk_indexes[np.arange(topk_indexes.shape[0]), min_indices]
 
             # without norm
-            topk_indexes_source_wo_norm = topk_indexes_wo_norm[source_list_machine]
-            topk_indexes_target_wo_norm = topk_indexes_wo_norm[~source_list_machine]
-            source_wo_norm = 0
-            print(f'len topk indexes source: {len(topk_indexes_source_wo_norm)}')
-            for id, ix in enumerate(topk_indexes_source_wo_norm):
-                ret_name = train_dataset.file_list[ix].split('/')[-1]
-                # print(ix, ret_name)
-                if 'source' in ret_name:
-                    source_wo_norm+=1
-            acc_source_wo_norm = source_wo_norm / len(topk_indexes_source_wo_norm)
+            scores_wo_norm = np.minimum(value_source, value_target)
+            min_indices_wo_norm = np.argmin(np.stack((value_source, value_target), axis=-1), axis=-1)
+            topk_indexes_wo_norm = None if topk_indexes is None else topk_indexes[np.arange(topk_indexes.shape[0]), min_indices_wo_norm]
 
-            target_wo_norm = 0
-            print(f'len topk indexes target: {len(topk_indexes_target_wo_norm)}')
-            for id, ix in enumerate(topk_indexes_target_wo_norm):
-                ret_name = train_dataset.file_list[ix].split('/')[-1]
-                # print(ix, ret_name)
-                if 'target' in ret_name:
-                    target_wo_norm+=1
-            acc_target_wo_norm = target_wo_norm / len(topk_indexes_target_wo_norm)
-            print(f'retrieval acc source: {acc_source_wo_norm}, target: {acc_target_wo_norm}')
+            # with norm
+            # by including anomalous sample of different domain, we pick the same threshold
+            score_source = scores[(source_list_machine == True) | (gt_list != 0)]
+            score_target = scores[(source_list_machine == False) | (gt_list != 0)]
 
-        df_log = pd.concat([df_log, pd.DataFrame({
-            'layer': [num_layer+1], 
-            'machine': [class_name], 
-            'auc_source': [auc_source],
-            'auc_target': [auc_target],
-            'pauc': [pauc_all], 
-            'official_score': [official_score],
-            'auc': [auc_all], 
-            'pauc_source': [pauc_source],
-            'pauc_target': [pauc_target],
-            'acc_source': [acc_source],
-            'acc_target': [acc_target],
-            'f1': [f1_all],
-            'f1_source': [f1_source],
-            'f1_target': [f1_target],
-            })]
-        )
-        df_log.to_csv(f'{save_dir}/result.csv', index=False)
+            metrics_all = eval_score(gt_list, scores)
+            metrics_source = eval_score(gt_source, score_source)
+            metrics_target = eval_score(gt_target, score_target)
+            auc_all, pauc_all, f1_all = metrics_all['auc'], metrics_all['pauc'], metrics_all['f1']
+            auc_source, pauc_source, f1_source = metrics_source['auc'], metrics_source['pauc'], metrics_source['f1']
+            auc_target, pauc_target, f1_target = metrics_target['auc'], metrics_target['pauc'], metrics_target['f1']
 
-        df_log_wo_norm = pd.concat([df_log_wo_norm, pd.DataFrame({
-            'layer': [num_layer+1], 
-            'machine': [class_name], 
-            'auc_source': [auc_source_wo_norm],
-            'auc_target': [auc_target_wo_norm],
-            'pauc': [pauc_all_wo_norm], 
-            'official_score': [official_score_wo_norm],
-            'auc': [auc_all_wo_norm], 
-            'pauc_source': [pauc_source_wo_norm],
-            'pauc_target': [pauc_target_wo_norm],
-            'acc_source': [acc_source_wo_norm],
-            'acc_target': [acc_target_wo_norm],
-            'f1': [f1_all_wo_norm],
-            'f1_source': [f1_source_wo_norm],
-            'f1_target': [f1_target_wo_norm],
-            })]
-        )
-        df_log_wo_norm.to_csv(f'{save_dir}/result_wo_norm.csv', index=False)
+            official_score = hmean([auc_source, auc_target, pauc_all])
 
+            # without norm
+            score_source_wo_norm = scores_wo_norm[(source_list_machine == True) | (gt_list != 0)]
+            score_target_wo_norm = scores_wo_norm[(source_list_machine == False) | (gt_list != 0)]
 
-        # ======== create challenge submission files ========
-        # use layer 5 for anomaly detection
-        if save_official:
-            sub_path_sb = f'./dcase2023_task2_evaluator/teams/submission/team_GenRep_{model_name}_pooling{pooling_feature}_n_mix_support{n_mix_support}_alpha{alpha}_single_best'
-            sub_path_mb = f'./dcase2023_task2_evaluator/teams/submission/team_GenRep_{model_name}_pooling{pooling_feature}_n_mix_support{n_mix_support}_alpha{alpha}_machine_best'
-            if not os.path.exists(sub_path_sb):
-                os.makedirs(sub_path_sb)
-            if not os.path.exists(sub_path_mb):
-                os.makedirs(sub_path_mb)
+            metrics_all_wo_norm = eval_score(gt_list, scores_wo_norm)
+            metrics_source_wo_norm = eval_score(gt_source, score_source_wo_norm)
+            metrics_target_wo_norm = eval_score(gt_target, score_target_wo_norm)
+            auc_all_wo_norm, pauc_all_wo_norm, f1_all_wo_norm = metrics_all_wo_norm['auc'], metrics_all_wo_norm['pauc'], metrics_all_wo_norm['f1']
+            auc_source_wo_norm, pauc_source_wo_norm, f1_source_wo_norm = metrics_source_wo_norm['auc'], metrics_source_wo_norm['pauc'], metrics_source_wo_norm['f1']
+            auc_target_wo_norm, pauc_target_wo_norm, f1_target_wo_norm = metrics_target_wo_norm['auc'], metrics_target_wo_norm['pauc'], metrics_target_wo_norm['f1']
+
+            official_score_wo_norm = hmean([auc_source_wo_norm, auc_target_wo_norm, pauc_all_wo_norm])
+
+            print('AUC: %.4f, PAUC: %.4f, F1: %.4f' % (auc_all, pauc_all, f1_all))
+            print('AUC source: %.4f, PAUC source: %.4f, F1 source: %.4f' % (auc_source, pauc_source, f1_source))
+            print('AUC target: %.4f, PAUC target: %.4f, F1 target: %.4f' % (auc_target, pauc_target, f1_target))
+
+            # ===== find the retrieval accuracy
+            # with norm
+            source = 0
             
-            results_an[num_layer+1] = [str(s) for s in scores]
-            # decision results
-            precision, recall, thresholds = precision_recall_curve(gt_list, scores)
-            f1_scores = (2 * precision * recall) / (precision + recall + np.finfo(float).eps)
-            idx = np.argmax(f1_scores)
-            optimal_threshold = thresholds[idx]
-            # threshold = np.percentile(train_scores, q=90)
-            decisions = scores > optimal_threshold
-            results_dec[num_layer+1] = [str(int(s)) for s in decisions]
+            if n_mix_support is not None or topk_indexes_w_norm is None:
+                acc_source = 0
+                acc_target = 0
+                acc_source_wo_norm = 0
+                acc_target_wo_norm = 0
+            else:
+                topk_indexes_source = topk_indexes_w_norm[source_list_machine]
+                topk_indexes_target = topk_indexes_w_norm[~source_list_machine]
+                print(f'len topk indexes source: {len(topk_indexes_source)}')
+                for id, ix in enumerate(topk_indexes_source):
+                    ret_name = train_dataset.file_list[ix].split('/')[-1]
+                    # print(ix, ret_name)
+                    if 'source' in ret_name:
+                        source+=1
+                acc_source = source / len(topk_indexes_source)
+    
+                target = 0
+                print(f'len topk indexes target: {len(topk_indexes_target)}')
+                # print(topk_indexes_target)
+                for id, ix in enumerate(topk_indexes_target):
+                    # print(f'ix: {ix}')
+                    ret_name = train_dataset.file_list[ix].split('/')[-1]
+                    # print(ix, ret_name)
+                    if 'target' in ret_name:
+                        target+=1
+                acc_target = target / len(topk_indexes_target)
+                print(f'retrieval acc source: {acc_source}, target: {acc_target}')
+    
+                # without norm
+                topk_indexes_source_wo_norm = topk_indexes_wo_norm[source_list_machine]
+                topk_indexes_target_wo_norm = topk_indexes_wo_norm[~source_list_machine]
+                source_wo_norm = 0
+                print(f'len topk indexes source: {len(topk_indexes_source_wo_norm)}')
+                for id, ix in enumerate(topk_indexes_source_wo_norm):
+                    ret_name = train_dataset.file_list[ix].split('/')[-1]
+                    # print(ix, ret_name)
+                    if 'source' in ret_name:
+                        source_wo_norm+=1
+                acc_source_wo_norm = source_wo_norm / len(topk_indexes_source_wo_norm)
+    
+                target_wo_norm = 0
+                print(f'len topk indexes target: {len(topk_indexes_target_wo_norm)}')
+                for id, ix in enumerate(topk_indexes_target_wo_norm):
+                    ret_name = train_dataset.file_list[ix].split('/')[-1]
+                    # print(ix, ret_name)
+                    if 'target' in ret_name:
+                        target_wo_norm+=1
+                acc_target_wo_norm = target_wo_norm / len(topk_indexes_target_wo_norm)
+                print(f'retrieval acc source: {acc_source_wo_norm}, target: {acc_target_wo_norm}')
+    
+            if args.frame_level_comparison:
+                comparison_rows.append({
+                    'Variant': variant_name,
+                    'AUC': auc_all,
+                    'pAUC': pauc_all,
+                    'Recall@1%FPR': metrics_all['recall_at_1_fpr'],
+                    'Recall@5%FPR': metrics_all['recall_at_5_fpr'],
+                    'Recall@10%FPR': metrics_all['recall_at_10_fpr'],
+                    'FPR@90%Recall': metrics_all['fpr_at_90_recall'],
+                    'FPR@95%Recall': metrics_all['fpr_at_95_recall'],
+                    'score_gap': metrics_all['score_gap'],
+                })
 
-            if num_layer+1 == single_best_layer:
-                results_an_single = pd.DataFrame()
-                results_an_single['output1'] = results_an['output1']
-                results_an_single[num_layer+1] = results_an[num_layer+1]
-                results_dec_single = pd.DataFrame()
-                results_dec_single['output1'] = results_dec['output1']
-                results_dec_single[num_layer+1] = results_dec[num_layer+1]
-                results_an_single.to_csv(sub_path_sb + '/anomaly_score_' + class_name + '_section_00' + '_test.csv',
-                    encoding='utf-8', index=False, header=False)
-                results_dec_single.to_csv(sub_path_sb + '/decision_result_' + class_name + '_section_00' + '_test.csv',
-                    encoding='utf-8', index=False, header=False)
+            df_log = pd.concat([df_log, pd.DataFrame({
+                'layer': [num_layer+1], 
+                'machine': [class_name], 
+                'variant': [variant_name],
+                'auc_source': [auc_source],
+                'auc_target': [auc_target],
+                'pauc': [pauc_all], 
+                'official_score': [official_score],
+                'auc': [auc_all], 
+                'pauc_source': [pauc_source],
+                'pauc_target': [pauc_target],
+                'acc_source': [acc_source],
+                'acc_target': [acc_target],
+                'f1': [f1_all],
+                'f1_source': [f1_source],
+                'f1_target': [f1_target],
+                'recall_at_1_fpr': [metrics_all['recall_at_1_fpr']],
+                'recall_at_5_fpr': [metrics_all['recall_at_5_fpr']],
+                'recall_at_10_fpr': [metrics_all['recall_at_10_fpr']],
+                'fpr_at_90_recall': [metrics_all['fpr_at_90_recall']],
+                'fpr_at_95_recall': [metrics_all['fpr_at_95_recall']],
+                'score_gap': [metrics_all['score_gap']],
+                })]
+            )
+            df_log.to_csv(f'{save_dir}/result.csv', index=False)
+    
+            df_log_wo_norm = pd.concat([df_log_wo_norm, pd.DataFrame({
+                'layer': [num_layer+1], 
+                'machine': [class_name], 
+                'variant': [variant_name],
+                'auc_source': [auc_source_wo_norm],
+                'auc_target': [auc_target_wo_norm],
+                'pauc': [pauc_all_wo_norm], 
+                'official_score': [official_score_wo_norm],
+                'auc': [auc_all_wo_norm], 
+                'pauc_source': [pauc_source_wo_norm],
+                'pauc_target': [pauc_target_wo_norm],
+                'acc_source': [acc_source_wo_norm],
+                'acc_target': [acc_target_wo_norm],
+                'f1': [f1_all_wo_norm],
+                'f1_source': [f1_source_wo_norm],
+                'f1_target': [f1_target_wo_norm],
+                'recall_at_1_fpr': [metrics_all_wo_norm['recall_at_1_fpr']],
+                'recall_at_5_fpr': [metrics_all_wo_norm['recall_at_5_fpr']],
+                'recall_at_10_fpr': [metrics_all_wo_norm['recall_at_10_fpr']],
+                'fpr_at_90_recall': [metrics_all_wo_norm['fpr_at_90_recall']],
+                'fpr_at_95_recall': [metrics_all_wo_norm['fpr_at_95_recall']],
+                'score_gap': [metrics_all_wo_norm['score_gap']],
+                })]
+            )
+            df_log_wo_norm.to_csv(f'{save_dir}/result_wo_norm.csv', index=False)
+    
+    
+            # ======== create challenge submission files ========
+            # use layer 5 for anomaly detection
+            if save_official:
+                sub_path_sb = f'./dcase2023_task2_evaluator/teams/submission/team_GenRep_{model_name}_pooling{pooling_feature}_n_mix_support{n_mix_support}_alpha{alpha}_single_best'
+                sub_path_mb = f'./dcase2023_task2_evaluator/teams/submission/team_GenRep_{model_name}_pooling{pooling_feature}_n_mix_support{n_mix_support}_alpha{alpha}_machine_best'
+                if not os.path.exists(sub_path_sb):
+                    os.makedirs(sub_path_sb)
+                if not os.path.exists(sub_path_mb):
+                    os.makedirs(sub_path_mb)
                 
-            if official_score > best_score:
-                best_score = official_score
-                best_layer = num_layer+1
+                results_an[num_layer+1] = [str(s) for s in scores]
+                # decision results
+                precision, recall, thresholds = precision_recall_curve(gt_list, scores)
+                f1_scores = (2 * precision * recall) / (precision + recall + np.finfo(float).eps)
+                idx = np.argmax(f1_scores)
+                optimal_threshold = thresholds[idx]
+                # threshold = np.percentile(train_scores, q=90)
+                decisions = scores > optimal_threshold
+                results_dec[num_layer+1] = [str(int(s)) for s in decisions]
+    
+                if num_layer+1 == single_best_layer:
+                    results_an_single = pd.DataFrame()
+                    results_an_single['output1'] = results_an['output1']
+                    results_an_single[num_layer+1] = results_an[num_layer+1]
+                    results_dec_single = pd.DataFrame()
+                    results_dec_single['output1'] = results_dec['output1']
+                    results_dec_single[num_layer+1] = results_dec[num_layer+1]
+                    results_an_single.to_csv(sub_path_sb + '/anomaly_score_' + class_name + '_section_00' + '_test.csv',
+                        encoding='utf-8', index=False, header=False)
+                    results_dec_single.to_csv(sub_path_sb + '/decision_result_' + class_name + '_section_00' + '_test.csv',
+                        encoding='utf-8', index=False, header=False)
+                    
+                if official_score > best_score:
+                    best_score = official_score
+                    best_layer = num_layer+1
 
     if save_official:
         # save file
@@ -536,10 +700,21 @@ for class_name in machine_names:
         results_dec_best.to_csv(sub_path_mb + '/decision_result_' + class_name + '_section_00' + '_test.csv',
             encoding='utf-8', index=False, header=False)
 
+if args.frame_level_comparison:
+    os.makedirs('results', exist_ok=True)
+    comparison_df = pd.DataFrame(comparison_rows)
+    comparison_path = 'results/frame_level_comparison_grinder_layer4.csv'
+    comparison_df.to_csv(comparison_path, index=False)
+    print('\nFrame-level comparison: grinder layer 4')
+    print(comparison_df.to_string(index=False))
+    print(f"Save comparison to {comparison_path}")
+    print(f"Save log to {save_dir}")
+    raise SystemExit
+
 # ======== Summary with norm ========
 df_test = df_log.reset_index(drop=True)
-columns = df_test.columns
-df_avg = df_test.groupby('layer')[columns[2:]].agg(hmean)
+summary_columns = [c for c in df_test.columns if c not in ['layer', 'machine', 'variant']]
+df_avg = df_test.groupby('layer')[summary_columns].agg(hmean)
 df_avg['oc'] = df_avg[['auc_source', 'auc_target', 'pauc']].agg(hmean, axis=1) # just in case
 print(df_avg)
 
@@ -569,8 +744,8 @@ final_best_score.to_csv(f'{save_dir}/final_best_score.csv', index=False)
 
 # ======== Summary without norm ========
 df_test = df_log_wo_norm.reset_index(drop=True)
-columns = df_test.columns
-df_avg = df_test.groupby('layer')[columns[2:]].agg(hmean)
+summary_columns = [c for c in df_test.columns if c not in ['layer', 'machine', 'variant']]
+df_avg = df_test.groupby('layer')[summary_columns].agg(hmean)
 df_avg['oc'] = df_avg[['auc_source', 'auc_target', 'pauc']].agg(hmean, axis=1) # just in case
 print(df_avg)
 
