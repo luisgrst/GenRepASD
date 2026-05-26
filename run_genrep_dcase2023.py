@@ -53,6 +53,7 @@ parser.add_argument('--hard_normal_diagnostics', action="store_true", default=Fa
 parser.add_argument('--source_size_sensitivity', action="store_true", default=False, help='Run grinder/layer-5 source memory size sensitivity experiment')
 parser.add_argument('--hard_normal_memmixup_tradeoff', action="store_true", default=False, help='Run grinder/layer-5 hard-normal memory bank with small MemMixup tradeoff')
 parser.add_argument('--refined_memory_scoring_sweep', action="store_true", default=False, help='Run grinder/layer-5 refined-memory scoring sweep')
+parser.add_argument('--refined_memory_pca_knn_sweep', action="store_true", default=False, help='Run grinder/layer-5 refined-memory PCA-kNN dimensionality sweep')
 parser.add_argument('--random_seed', type=int, default=0, help='Random seed for deterministic ablations')
 
 args = parser.parse_args()
@@ -159,6 +160,17 @@ if args.refined_memory_scoring_sweep:
     args.train_split = 'add'
     args.eval_split = 'test'
     args.scoring_mode = 'clip_level'
+if args.refined_memory_pca_knn_sweep:
+    args.model_name = 'beats_ft1'
+    args.top_k = 1
+    args.temporal_pooling = True
+    args.spectral_pooling = False
+    args.n_mix_support = None
+    args.machine_filter = 'grinder'
+    args.layer_filter = 5
+    args.train_split = 'add'
+    args.eval_split = 'test'
+    args.scoring_mode = 'clip_level'
 
 model_name = args.model_name
 pt_model_dir = args.pretrained_model_dir
@@ -172,9 +184,9 @@ train_split = args.train_split
 top_k = args.top_k
 batch_size = args.batch_size
 pooling_feature = None
-temporal_pooling = args.temporal_pooling or args.scoring_mode in ['frame_level', 'mahalanobis_pca'] or args.frame_level_comparison or args.mahalanobis_pca_comparison or args.representation_audit or args.pseudo_anomaly_comparison or args.boundary_pseudo_comparison or args.radius_boundary_pseudo_comparison or args.target_normal_scaling or args.hard_normal_diagnostics or args.source_size_sensitivity or args.hard_normal_memmixup_tradeoff or args.refined_memory_scoring_sweep
+temporal_pooling = args.temporal_pooling or args.scoring_mode in ['frame_level', 'mahalanobis_pca'] or args.frame_level_comparison or args.mahalanobis_pca_comparison or args.representation_audit or args.pseudo_anomaly_comparison or args.boundary_pseudo_comparison or args.radius_boundary_pseudo_comparison or args.target_normal_scaling or args.hard_normal_diagnostics or args.source_size_sensitivity or args.hard_normal_memmixup_tradeoff or args.refined_memory_scoring_sweep or args.refined_memory_pca_knn_sweep
 spectral_pooling = args.spectral_pooling
-if (args.scoring_mode in ['frame_level', 'mahalanobis_pca'] or args.frame_level_comparison or args.mahalanobis_pca_comparison or args.representation_audit or args.pseudo_anomaly_comparison or args.boundary_pseudo_comparison or args.radius_boundary_pseudo_comparison or args.target_normal_scaling or args.hard_normal_diagnostics or args.source_size_sensitivity or args.hard_normal_memmixup_tradeoff or args.refined_memory_scoring_sweep) and spectral_pooling:
+if (args.scoring_mode in ['frame_level', 'mahalanobis_pca'] or args.frame_level_comparison or args.mahalanobis_pca_comparison or args.representation_audit or args.pseudo_anomaly_comparison or args.boundary_pseudo_comparison or args.radius_boundary_pseudo_comparison or args.target_normal_scaling or args.hard_normal_diagnostics or args.source_size_sensitivity or args.hard_normal_memmixup_tradeoff or args.refined_memory_scoring_sweep or args.refined_memory_pca_knn_sweep) and spectral_pooling:
     raise ValueError('frame_level and mahalanobis_pca scoring use temporal-pooled train memory and are incompatible with --spectral_pooling')
 if temporal_pooling:
     pooling_feature = "temporal"
@@ -214,6 +226,8 @@ if args.hard_normal_memmixup_tradeoff:
     scoring_condition = '_hard_normal_memmixup_tradeoff'
 if args.refined_memory_scoring_sweep:
     scoring_condition = '_refined_memory_scoring_sweep'
+if args.refined_memory_pca_knn_sweep:
+    scoring_condition = '_refined_memory_pca_knn_sweep'
 log_condition = f'DNASD_model_name{model_name}_topk{top_k}_trainsplit{train_split}_evalsplit{eval_split}_pooling{pooling_feature}_n_mix_support{n_mix_support}_alpha{alpha}{scoring_condition}'
 save_dir = f"out/{dataset_name}_test/patch_diff_{model_name}/{log_condition}/log_{time.strftime('%Y%m%d-%H%M%S')}"
 if not (args.pseudo_anomaly_comparison or args.boundary_pseudo_comparison or args.radius_boundary_pseudo_comparison):
@@ -1629,6 +1643,185 @@ for class_name in machine_names:
         print(ranking_df.to_string(index=False))
         print('No clean non-test calibration-normal split exists for this oracle refined-memory mode; threshold CSV skipped.')
         print(f"Save refined-memory scoring sweep ranking to {ranking_path}")
+        print(f"Save log to {save_dir}")
+        raise SystemExit
+
+    if args.refined_memory_pca_knn_sweep:
+        layer_idx = args.layer_filter - 1
+        X_train = train_feature_layers[layer_idx].numpy()
+        X_test = test_features_by_kind['clip_level'][layer_idx].numpy()
+        y_test = np.asarray(gt_list).astype(int)
+        test_is_source = np.asarray(source_list_machine).astype(bool)
+        train_domains = np.asarray(getattr(train_dataset, 'source_list', []))
+        train_labels = np.asarray(train_dataset.label_list).reshape(-1).astype(int)
+
+        embedding_dim_original = X_train.shape[1]
+        source_train_idx = np.where((train_domains == 'source') & (train_labels == 0))[0]
+        target_train_idx = np.where((train_domains == 'target') & (train_labels == 0))[0]
+        if len(source_train_idx) == 0 or len(target_train_idx) == 0:
+            raise ValueError('Refined-memory PCA-kNN sweep requires source and target normal training clips.')
+
+        normal_idx = np.where(y_test == 0)[0]
+        rng = np.random.default_rng(args.random_seed)
+        source100_idx = rng.permutation(source_train_idx)[:100]
+        source100_bank_base = X_train[source100_idx]
+        target_bank_base = X_train[target_train_idx]
+
+        baseline100_details = genrep_domain_normalized_details(
+            source100_bank_base,
+            target_bank_base,
+            X_test,
+            knn_k=1,
+        )
+        hard_normal_order = normal_idx[np.argsort(-baseline100_details['scores'][normal_idx])]
+        hard40_idx = hard_normal_order[:40]
+        hard_source_idx = hard40_idx[test_is_source[hard40_idx]]
+        hard_target_idx = hard40_idx[~test_is_source[hard40_idx]]
+
+        source_refined_bank = np.concatenate([source100_bank_base, X_test[hard_source_idx]], axis=0)
+        target_refined_original = np.concatenate([target_bank_base, X_test[hard_target_idx]], axis=0)
+        eval_mask_refined = np.ones(len(y_test), dtype=bool)
+        eval_mask_refined[hard40_idx] = False
+        X_eval_refined = X_test[eval_mask_refined]
+        y_eval_refined = y_test[eval_mask_refined]
+
+        def build_pca_knn_target_with_mixup(source_bank_current, target_original_current, mix_k):
+            if mix_k == 0:
+                return target_original_current, 0
+            dist_matrix = calc_dist_matrix(
+                torch.as_tensor(target_original_current, dtype=torch.float32),
+                torch.as_tensor(source_bank_current, dtype=torch.float32),
+            )
+            _, neighbor_idx = torch.topk(dist_matrix, k=mix_k, dim=1, largest=False)
+            neighbor_idx = neighbor_idx.cpu().detach().numpy()
+            mixed_batches = []
+            for target_id, source_ids in enumerate(neighbor_idx):
+                nearest_sources = source_bank_current[source_ids]
+                mixed_batches.append(0.9 * target_original_current[target_id] + 0.1 * nearest_sources)
+            mixed_features = np.concatenate(mixed_batches, axis=0)
+            return np.concatenate([target_original_current, mixed_features], axis=0), len(mixed_features)
+
+        sweep_rows = []
+        pca_dims = [128, 256, 512, 768, 1024, 2048, 4096, 6144]
+
+        print('\nRefined-memory PCA-kNN sweep sanity checks')
+        print(f'official source normal count: {len(source_train_idx)}')
+        print(f'official target normal count: {len(target_train_idx)}')
+        print(f'selected hard normals: {len(hard40_idx)}')
+        print(f'selected hard normals source: {len(hard_source_idx)}')
+        print(f'selected hard normals target: {len(hard_target_idx)}')
+        print(f'test normals after hard-normal exclusion: {int(np.sum(y_eval_refined == 0))}')
+        print(f'test anomalies after hard-normal exclusion: {int(np.sum(y_eval_refined != 0))}')
+
+        for mix_k in [0, 1, 2]:
+            target_bank_current, num_target_mixed = build_pca_knn_target_with_mixup(
+                source_refined_bank,
+                target_refined_original,
+                mix_k,
+            )
+            refined_memory_bank = np.concatenate([source_refined_bank, target_bank_current], axis=0)
+            num_memory_vectors = len(refined_memory_bank)
+
+            for pca_dim_value in pca_dims:
+                if pca_dim_value == embedding_dim_original:
+                    source_scored = source_refined_bank
+                    target_scored = target_bank_current
+                    test_scored = X_eval_refined
+                    embedding_dim_used = embedding_dim_original
+                    explained_variance = pd.NA
+                    variant = f'refined_mix{mix_k}_pca{pca_dim_value}_knn1'
+                else:
+                    if pca_dim_value > min(refined_memory_bank.shape):
+                        print(f'skip mix_Ks={mix_k}, pca_dim={pca_dim_value}: pca_dim exceeds min(memory_samples, feature_dim)={min(refined_memory_bank.shape)}')
+                        continue
+                    scaler = StandardScaler()
+                    memory_scaled = scaler.fit_transform(refined_memory_bank)
+                    pca = PCA(n_components=pca_dim_value, random_state=0)
+                    memory_pca = pca.fit_transform(memory_scaled)
+                    source_scored = memory_pca[:len(source_refined_bank)]
+                    target_scored = memory_pca[len(source_refined_bank):]
+                    test_scored = pca.transform(scaler.transform(X_eval_refined))
+                    embedding_dim_used = pca_dim_value
+                    explained_variance = np.sum(pca.explained_variance_ratio_)
+                    variant = f'refined_mix{mix_k}_pca{pca_dim_value}_knn1'
+
+                details = genrep_domain_normalized_details(
+                    source_scored,
+                    target_scored,
+                    test_scored,
+                    knn_k=1,
+                )
+                row = ranking_row(variant, y_eval_refined, details['scores'], include_standardized_gap=True)
+                row.update({
+                    'oracle_ablation': True,
+                    'source_count': 100,
+                    'hard_K': 40,
+                    'mix_Ks': mix_k,
+                    'pca_dim': pca_dim_value,
+                    'embedding_dim_original': embedding_dim_original,
+                    'embedding_dim_used': embedding_dim_used,
+                    'num_source_normals': len(source_refined_bank),
+                    'num_target_original': len(target_refined_original),
+                    'num_target_mixed': num_target_mixed,
+                    'num_memory_vectors': num_memory_vectors,
+                    'relative_memory_vectors_vs_1000': num_memory_vectors / 1000,
+                    'relative_distance_cost_vs_original_baseline': (num_memory_vectors * embedding_dim_used) / (1000 * embedding_dim_original),
+                    'relative_distance_cost_vs_refined_6144d': embedding_dim_used / embedding_dim_original,
+                    'num_test_normals_eval': int(np.sum(y_eval_refined == 0)),
+                    'num_test_anomalies_eval': int(np.sum(y_eval_refined != 0)),
+                })
+                sweep_rows.append(row)
+
+                print(f'\nmix_Ks: {mix_k}')
+                print(f'pca_dim: {pca_dim_value}')
+                print(f'PCA explained variance: {explained_variance}')
+                print(f'memory vectors: {num_memory_vectors}')
+                print(f'embedding_dim_used: {embedding_dim_used}')
+                print(f'relative distance cost vs original baseline: {row["relative_distance_cost_vs_original_baseline"]}')
+                print(f'pAUC: {row["pAUC"]}')
+                print(f'Recall@5%FPR: {row["Recall@5%FPR"]}')
+
+        os.makedirs('results', exist_ok=True)
+        sweep_df = pd.DataFrame(sweep_rows)
+        sweep_df = sweep_df[
+            [
+                'variant',
+                'oracle_ablation',
+                'source_count',
+                'hard_K',
+                'mix_Ks',
+                'pca_dim',
+                'embedding_dim_original',
+                'embedding_dim_used',
+                'num_source_normals',
+                'num_target_original',
+                'num_target_mixed',
+                'num_memory_vectors',
+                'relative_memory_vectors_vs_1000',
+                'relative_distance_cost_vs_original_baseline',
+                'relative_distance_cost_vs_refined_6144d',
+                'num_test_normals_eval',
+                'num_test_anomalies_eval',
+                'AUC',
+                'pAUC',
+                'Recall@1%FPR',
+                'Recall@5%FPR',
+                'Recall@10%FPR',
+                'FPR@90%Recall',
+                'FPR@95%Recall',
+                'score_gap',
+                'standardized_gap',
+            ]
+        ]
+        sweep_df = sweep_df.sort_values(
+            by=['Recall@5%FPR', 'pAUC', 'relative_distance_cost_vs_original_baseline'],
+            ascending=[False, False, True],
+        )
+        sweep_path = 'results/refined_memory_pca_knn_sweep_grinder_layer5.csv'
+        sweep_df.to_csv(sweep_path, index=False)
+        print('\nRefined-memory PCA-kNN sweep: grinder layer 5')
+        print(sweep_df.to_string(index=False))
+        print(f"Save refined-memory PCA-kNN sweep results to {sweep_path}")
         print(f"Save log to {save_dir}")
         raise SystemExit
 
