@@ -1,5 +1,6 @@
 import pickle
 import os
+import re
 import numpy as np
 import pandas as pd
 import time
@@ -46,6 +47,12 @@ parser.add_argument('--representation_audit', action="store_true", default=False
 parser.add_argument('--pseudo_anomaly_comparison', action="store_true", default=False, help='Run grinder/layer-5 kNN split baseline vs embedding pseudo-anomaly linear scorers')
 parser.add_argument('--boundary_pseudo_comparison', action="store_true", default=False, help='Run grinder/layer-5 boundary-filtered PCA pseudo-anomaly scoring')
 parser.add_argument('--radius_boundary_pseudo_comparison', action="store_true", default=False, help='Run grinder/layer-5 radius-matched boundary PCA pseudo-anomaly scoring')
+parser.add_argument('--target_normal_scaling', action="store_true", default=False, help='Run grinder/layer-5 target-normal scaling experiment')
+parser.add_argument('--allow_oracle_test_normals', action="store_true", default=False, help='Allow confirmed normal target-domain test clips as oracle target memory samples')
+parser.add_argument('--hard_normal_diagnostics', action="store_true", default=False, help='Run grinder/layer-5 hard-normal diagnostics and oracle scaling')
+parser.add_argument('--source_size_sensitivity', action="store_true", default=False, help='Run grinder/layer-5 source memory size sensitivity experiment')
+parser.add_argument('--hard_normal_memmixup_tradeoff', action="store_true", default=False, help='Run grinder/layer-5 hard-normal memory bank with small MemMixup tradeoff')
+parser.add_argument('--random_seed', type=int, default=0, help='Random seed for deterministic ablations')
 
 args = parser.parse_args()
 if args.frame_level_comparison:
@@ -96,6 +103,50 @@ if args.radius_boundary_pseudo_comparison:
     args.n_mix_support = None
     args.machine_filter = 'grinder'
     args.layer_filter = 5
+if args.target_normal_scaling:
+    args.model_name = 'beats_ft1'
+    args.top_k = 1
+    args.temporal_pooling = True
+    args.spectral_pooling = False
+    args.n_mix_support = None
+    args.machine_filter = 'grinder'
+    args.layer_filter = 5
+    args.train_split = 'add'
+    args.eval_split = 'test'
+    args.scoring_mode = 'clip_level'
+if args.hard_normal_diagnostics:
+    args.model_name = 'beats_ft1'
+    args.top_k = 1
+    args.temporal_pooling = True
+    args.spectral_pooling = False
+    args.n_mix_support = None
+    args.machine_filter = 'grinder'
+    args.layer_filter = 5
+    args.train_split = 'add'
+    args.eval_split = 'test'
+    args.scoring_mode = 'clip_level'
+if args.source_size_sensitivity:
+    args.model_name = 'beats_ft1'
+    args.top_k = 1
+    args.temporal_pooling = True
+    args.spectral_pooling = False
+    args.n_mix_support = None
+    args.machine_filter = 'grinder'
+    args.layer_filter = 5
+    args.train_split = 'add'
+    args.eval_split = 'test'
+    args.scoring_mode = 'clip_level'
+if args.hard_normal_memmixup_tradeoff:
+    args.model_name = 'beats_ft1'
+    args.top_k = 1
+    args.temporal_pooling = True
+    args.spectral_pooling = False
+    args.n_mix_support = None
+    args.machine_filter = 'grinder'
+    args.layer_filter = 5
+    args.train_split = 'add'
+    args.eval_split = 'test'
+    args.scoring_mode = 'clip_level'
 
 model_name = args.model_name
 pt_model_dir = args.pretrained_model_dir
@@ -109,9 +160,9 @@ train_split = args.train_split
 top_k = args.top_k
 batch_size = args.batch_size
 pooling_feature = None
-temporal_pooling = args.temporal_pooling or args.scoring_mode in ['frame_level', 'mahalanobis_pca'] or args.frame_level_comparison or args.mahalanobis_pca_comparison or args.representation_audit or args.pseudo_anomaly_comparison or args.boundary_pseudo_comparison or args.radius_boundary_pseudo_comparison
+temporal_pooling = args.temporal_pooling or args.scoring_mode in ['frame_level', 'mahalanobis_pca'] or args.frame_level_comparison or args.mahalanobis_pca_comparison or args.representation_audit or args.pseudo_anomaly_comparison or args.boundary_pseudo_comparison or args.radius_boundary_pseudo_comparison or args.target_normal_scaling or args.hard_normal_diagnostics or args.source_size_sensitivity or args.hard_normal_memmixup_tradeoff
 spectral_pooling = args.spectral_pooling
-if (args.scoring_mode in ['frame_level', 'mahalanobis_pca'] or args.frame_level_comparison or args.mahalanobis_pca_comparison or args.representation_audit or args.pseudo_anomaly_comparison or args.boundary_pseudo_comparison or args.radius_boundary_pseudo_comparison) and spectral_pooling:
+if (args.scoring_mode in ['frame_level', 'mahalanobis_pca'] or args.frame_level_comparison or args.mahalanobis_pca_comparison or args.representation_audit or args.pseudo_anomaly_comparison or args.boundary_pseudo_comparison or args.radius_boundary_pseudo_comparison or args.target_normal_scaling or args.hard_normal_diagnostics or args.source_size_sensitivity or args.hard_normal_memmixup_tradeoff) and spectral_pooling:
     raise ValueError('frame_level and mahalanobis_pca scoring use temporal-pooled train memory and are incompatible with --spectral_pooling')
 if temporal_pooling:
     pooling_feature = "temporal"
@@ -141,6 +192,14 @@ if args.boundary_pseudo_comparison:
     scoring_condition = '_boundary_pseudo_comparison'
 if args.radius_boundary_pseudo_comparison:
     scoring_condition = '_radius_boundary_pseudo_comparison'
+if args.target_normal_scaling:
+    scoring_condition = '_target_normal_scaling_oracle' if args.allow_oracle_test_normals else '_target_normal_scaling_official'
+if args.hard_normal_diagnostics:
+    scoring_condition = '_hard_normal_diagnostics'
+if args.source_size_sensitivity:
+    scoring_condition = '_source_size_sensitivity'
+if args.hard_normal_memmixup_tradeoff:
+    scoring_condition = '_hard_normal_memmixup_tradeoff'
 log_condition = f'DNASD_model_name{model_name}_topk{top_k}_trainsplit{train_split}_evalsplit{eval_split}_pooling{pooling_feature}_n_mix_support{n_mix_support}_alpha{alpha}{scoring_condition}'
 save_dir = f"out/{dataset_name}_test/patch_diff_{model_name}/{log_condition}/log_{time.strftime('%Y%m%d-%H%M%S')}"
 if not (args.pseudo_anomaly_comparison or args.boundary_pseudo_comparison or args.radius_boundary_pseudo_comparison):
@@ -370,6 +429,130 @@ def ranking_row(variant, gt_list, scores, include_standardized_gap=False):
     }
     if include_standardized_gap:
         row['standardized_gap'] = metrics['standardized_gap']
+    return row
+
+
+def genrep_domain_normalized_scores(source_bank, target_bank, samples):
+    source_dist = calc_dist_matrix(
+        torch.as_tensor(samples, dtype=torch.float32),
+        torch.as_tensor(source_bank, dtype=torch.float32),
+    )
+    target_dist = calc_dist_matrix(
+        torch.as_tensor(samples, dtype=torch.float32),
+        torch.as_tensor(target_bank, dtype=torch.float32),
+    )
+
+    topk_value_source, _ = torch.topk(source_dist, k=top_k, dim=1, largest=False)
+    topk_value_target, _ = torch.topk(target_dist, k=top_k, dim=1, largest=False)
+    value_source = torch.mean(topk_value_source, 1).cpu().detach().numpy()
+    value_target = torch.mean(topk_value_target, 1).cpu().detach().numpy()
+
+    source_mean = np.mean(value_source)
+    source_std = np.std(value_source)
+    standardized_source_scores = (value_source - source_mean) / source_std
+    target_mean = np.mean(value_target)
+    target_std = np.std(value_target)
+    standardized_target_scores = (value_target - target_mean) / target_std
+    return np.minimum(standardized_source_scores, standardized_target_scores)
+
+
+def genrep_domain_normalized_details(
+        source_bank,
+        target_bank,
+        samples,
+        source_bank_files=None,
+        target_bank_files=None,
+):
+    source_dist = calc_dist_matrix(
+        torch.as_tensor(samples, dtype=torch.float32),
+        torch.as_tensor(source_bank, dtype=torch.float32),
+    )
+    target_dist = calc_dist_matrix(
+        torch.as_tensor(samples, dtype=torch.float32),
+        torch.as_tensor(target_bank, dtype=torch.float32),
+    )
+
+    source_top_values, source_top_indices = torch.topk(source_dist, k=top_k, dim=1, largest=False)
+    target_top_values, target_top_indices = torch.topk(target_dist, k=top_k, dim=1, largest=False)
+    source_score_raw = torch.mean(source_top_values, 1).cpu().detach().numpy()
+    target_score_raw = torch.mean(target_top_values, 1).cpu().detach().numpy()
+    source_nn_distance = source_top_values[:, 0].cpu().detach().numpy()
+    target_nn_distance = target_top_values[:, 0].cpu().detach().numpy()
+    source_nn_index = source_top_indices[:, 0].cpu().detach().numpy()
+    target_nn_index = target_top_indices[:, 0].cpu().detach().numpy()
+
+    source_mean = np.mean(source_score_raw)
+    source_std = np.std(source_score_raw)
+    source_score_norm = (source_score_raw - source_mean) / source_std
+    target_mean = np.mean(target_score_raw)
+    target_std = np.std(target_score_raw)
+    target_score_norm = (target_score_raw - target_mean) / target_std
+    use_source = source_score_norm <= target_score_norm
+    scores = np.minimum(source_score_norm, target_score_norm)
+
+    nearest_neighbor_file = []
+    nearest_neighbor_domain = []
+    nearest_neighbor_distance = []
+    for idx, choose_source in enumerate(use_source):
+        if choose_source:
+            nn_idx = source_nn_index[idx]
+            nearest_neighbor_file.append(source_bank_files[nn_idx] if source_bank_files is not None else pd.NA)
+            nearest_neighbor_domain.append('source')
+            nearest_neighbor_distance.append(source_nn_distance[idx])
+        else:
+            nn_idx = target_nn_index[idx]
+            nearest_neighbor_file.append(target_bank_files[nn_idx] if target_bank_files is not None else pd.NA)
+            nearest_neighbor_domain.append('target')
+            nearest_neighbor_distance.append(target_nn_distance[idx])
+
+    return {
+        'scores': scores,
+        'source_score_raw': source_score_raw,
+        'target_score_raw': target_score_raw,
+        'source_score_norm': source_score_norm,
+        'target_score_norm': target_score_norm,
+        'chosen_domain': np.where(use_source, 'source', 'target'),
+        'nearest_neighbor_file': np.asarray(nearest_neighbor_file, dtype=object),
+        'nearest_neighbor_domain': np.asarray(nearest_neighbor_domain, dtype=object),
+        'nearest_neighbor_distance': np.asarray(nearest_neighbor_distance),
+    }
+
+
+def section_id_from_file(file_path):
+    match = re.search(r"section_[0-9][0-9]", os.path.basename(os.path.normpath(file_path)))
+    return match.group(0).split("_")[-1] if match is not None else pd.NA
+
+
+def metrics_row(split, gt_list, scores):
+    gt_list = np.asarray(gt_list).astype(int)
+    scores = np.asarray(scores)
+    row = {
+        'split': split,
+        'num_normals': int(np.sum(gt_list == 0)),
+        'num_anomalies': int(np.sum(gt_list != 0)),
+        'AUC': np.nan,
+        'pAUC': np.nan,
+        'Recall@1%FPR': np.nan,
+        'Recall@5%FPR': np.nan,
+        'Recall@10%FPR': np.nan,
+        'FPR@90%Recall': np.nan,
+        'FPR@95%Recall': np.nan,
+        'score_gap': np.nan,
+        'standardized_gap': np.nan,
+    }
+    if np.any(gt_list == 0) and np.any(gt_list != 0):
+        metrics = eval_score(gt_list, scores)
+        row.update({
+            'AUC': metrics['auc'],
+            'pAUC': metrics['pauc'],
+            'Recall@1%FPR': metrics['recall_at_1_fpr'],
+            'Recall@5%FPR': metrics['recall_at_5_fpr'],
+            'Recall@10%FPR': metrics['recall_at_10_fpr'],
+            'FPR@90%Recall': metrics['fpr_at_90_recall'],
+            'FPR@95%Recall': metrics['fpr_at_95_recall'],
+            'score_gap': metrics['score_gap'],
+            'standardized_gap': metrics['standardized_gap'],
+        })
     return row
 
 
@@ -634,6 +817,672 @@ for class_name in machine_names:
 
     gt_source = gt_list[(source_list_machine == True) | (gt_list != 0)]
     gt_target = gt_list[(source_list_machine == False) | (gt_list != 0)]
+
+    if args.hard_normal_diagnostics:
+        layer_idx = args.layer_filter - 1
+        X_train = train_feature_layers[layer_idx].numpy()
+        X_test = test_features_by_kind['clip_level'][layer_idx].numpy()
+        y_test = np.asarray(gt_list).astype(int)
+        test_is_source = np.asarray(source_list_machine).astype(bool)
+        test_domains = np.where(test_is_source, 'source', 'target')
+        test_files = np.asarray(test_dataset.file_list)
+        train_domains = np.asarray(getattr(train_dataset, 'source_list', []))
+        train_labels = np.asarray(train_dataset.label_list).reshape(-1).astype(int)
+        train_files = np.asarray(train_dataset.file_list)
+
+        source_train_idx = np.where((train_domains == 'source') & (train_labels == 0))[0]
+        target_train_idx = np.where((train_domains == 'target') & (train_labels == 0))[0]
+        if len(source_train_idx) == 0 or len(target_train_idx) == 0:
+            raise ValueError('Hard-normal diagnostics require source and target normal training clips.')
+
+        source_bank = X_train[source_train_idx]
+        target_bank = X_train[target_train_idx]
+        source_bank_files = train_files[source_train_idx].tolist()
+        target_bank_files = train_files[target_train_idx].tolist()
+        baseline_details = genrep_domain_normalized_details(
+            source_bank,
+            target_bank,
+            X_test,
+            source_bank_files=source_bank_files,
+            target_bank_files=target_bank_files,
+        )
+        baseline_scores = baseline_details['scores']
+
+        normal_idx = np.where(y_test == 0)[0]
+        anomaly_idx = np.where(y_test != 0)[0]
+        hard_normal_order = normal_idx[np.argsort(-baseline_scores[normal_idx])]
+
+        os.makedirs('results', exist_ok=True)
+        by_domain_rows = [
+            metrics_row('all', y_test, baseline_scores),
+            metrics_row('source_domain', y_test[test_is_source], baseline_scores[test_is_source]),
+            metrics_row('target_domain', y_test[~test_is_source], baseline_scores[~test_is_source]),
+            metrics_row('normal_only', y_test[normal_idx], baseline_scores[normal_idx]),
+            metrics_row('anomaly_only', y_test[anomaly_idx], baseline_scores[anomaly_idx]),
+        ]
+        by_domain_df = pd.DataFrame(by_domain_rows)
+        by_domain_df = by_domain_df[
+            [
+                'split',
+                'num_normals',
+                'num_anomalies',
+                'AUC',
+                'pAUC',
+                'Recall@1%FPR',
+                'Recall@5%FPR',
+                'Recall@10%FPR',
+                'FPR@90%Recall',
+                'FPR@95%Recall',
+                'score_gap',
+                'standardized_gap',
+            ]
+        ]
+        by_domain_path = 'results/hard_normal_diagnostics_grinder_layer5_by_domain.csv'
+        by_domain_df.to_csv(by_domain_path, index=False)
+
+        top_rows = []
+        for rank, test_idx in enumerate(hard_normal_order[:50], start=1):
+            top_rows.append({
+                'rank': rank,
+                'file_path': test_files[test_idx],
+                'section_id': section_id_from_file(test_files[test_idx]),
+                'domain': test_domains[test_idx],
+                'score': baseline_scores[test_idx],
+                'source_score_raw': baseline_details['source_score_raw'][test_idx],
+                'target_score_raw': baseline_details['target_score_raw'][test_idx],
+                'source_score_norm': baseline_details['source_score_norm'][test_idx],
+                'target_score_norm': baseline_details['target_score_norm'][test_idx],
+                'chosen_domain': baseline_details['chosen_domain'][test_idx],
+                'nearest_neighbor_file': baseline_details['nearest_neighbor_file'][test_idx],
+                'nearest_neighbor_domain': baseline_details['nearest_neighbor_domain'][test_idx],
+                'nearest_neighbor_distance': baseline_details['nearest_neighbor_distance'][test_idx],
+            })
+        top_hard_df = pd.DataFrame(top_rows)
+        top_hard_path = 'results/hard_normals_top50_grinder_layer5.csv'
+        top_hard_df.to_csv(top_hard_path, index=False)
+
+        def add_oracle_normals_and_score(variant, K, seed, added_test_idx, oracle_ablation):
+            added_test_idx = np.asarray(added_test_idx, dtype=int)
+            added_source_idx = added_test_idx[test_is_source[added_test_idx]]
+            added_target_idx = added_test_idx[~test_is_source[added_test_idx]]
+
+            source_parts = [source_bank]
+            target_parts = [target_bank]
+            source_files = list(source_bank_files)
+            target_files = list(target_bank_files)
+            if len(added_source_idx) > 0:
+                source_parts.append(X_test[added_source_idx])
+                source_files.extend(test_files[added_source_idx].tolist())
+            if len(added_target_idx) > 0:
+                target_parts.append(X_test[added_target_idx])
+                target_files.extend(test_files[added_target_idx].tolist())
+
+            source_bank_aug = np.concatenate(source_parts, axis=0)
+            target_bank_aug = np.concatenate(target_parts, axis=0)
+            eval_mask = np.ones(len(y_test), dtype=bool)
+            eval_mask[added_test_idx] = False
+            y_eval = y_test[eval_mask]
+            X_eval = X_test[eval_mask]
+
+            details = genrep_domain_normalized_details(
+                source_bank_aug,
+                target_bank_aug,
+                X_eval,
+                source_bank_files=source_files,
+                target_bank_files=target_files,
+            )
+            row = ranking_row(variant, y_eval, details['scores'], include_standardized_gap=True)
+            row.update({
+                'oracle_ablation': oracle_ablation,
+                'K': K,
+                'seed': seed,
+                'num_source_normals': len(source_bank_aug),
+                'num_target_normals': len(target_bank_aug),
+                'num_test_normals_eval': int(np.sum(y_eval == 0)),
+                'num_test_anomalies_eval': int(np.sum(y_eval != 0)),
+            })
+            return row, len(added_source_idx), len(added_target_idx)
+
+        scaling_rows = []
+        baseline_row, _, _ = add_oracle_normals_and_score('baseline', 0, pd.NA, [], False)
+        scaling_rows.append(baseline_row)
+
+        print('\nHard-normal diagnostics sanity checks')
+        print(f'official source normal count: {len(source_train_idx)}')
+        print(f'official target normal count: {len(target_train_idx)}')
+        print(f'test normal count: {len(normal_idx)}')
+        print(f'test anomaly count: {len(anomaly_idx)}')
+        print('\nTop 10 hard-normal file paths with scores')
+        print(top_hard_df[['rank', 'file_path', 'domain', 'score']].head(10).to_string(index=False))
+
+        for K in [5, 10, 20, 40]:
+            added_idx = hard_normal_order[:K]
+            hard_row, hard_source_count, hard_target_count = add_oracle_normals_and_score(
+                'hard_topK',
+                K,
+                pd.NA,
+                added_idx,
+                True,
+            )
+            scaling_rows.append(hard_row)
+            print(f'\nhard_topK K={K}')
+            print(f'number of hard normals added: {K}')
+            print(f'added hard normals source: {hard_source_count}')
+            print(f'added hard normals target: {hard_target_count}')
+            print(f'test normals remain after exclusion: {hard_row["num_test_normals_eval"]}')
+
+            random_rows_for_k = []
+            for seed_value in [0, 1, 2]:
+                rng = np.random.default_rng(seed_value)
+                random_added_idx = rng.choice(normal_idx, size=K, replace=False)
+                random_row, random_source_count, random_target_count = add_oracle_normals_and_score(
+                    f'random_{K}_seed{seed_value}',
+                    K,
+                    seed_value,
+                    random_added_idx,
+                    True,
+                )
+                scaling_rows.append(random_row)
+                random_rows_for_k.append(random_row)
+                print(f'random K={K} seed={seed_value}: added source={random_source_count}, target={random_target_count}, test normals remain={random_row["num_test_normals_eval"]}')
+
+            random_df_for_k = pd.DataFrame(random_rows_for_k)
+            mean_row = {
+                'variant': f'random_{K}_mean',
+                'oracle_ablation': True,
+                'K': K,
+                'seed': 'mean',
+            }
+            mean_columns = [
+                'num_source_normals',
+                'num_target_normals',
+                'num_test_normals_eval',
+                'num_test_anomalies_eval',
+                'AUC',
+                'pAUC',
+                'Recall@1%FPR',
+                'Recall@5%FPR',
+                'Recall@10%FPR',
+                'FPR@90%Recall',
+                'FPR@95%Recall',
+                'score_gap',
+                'standardized_gap',
+            ]
+            for col in mean_columns:
+                mean_row[col] = random_df_for_k[col].astype(float).mean()
+            scaling_rows.append(mean_row)
+
+        scaling_df = pd.DataFrame(scaling_rows)
+        scaling_df = scaling_df[
+            [
+                'variant',
+                'oracle_ablation',
+                'K',
+                'seed',
+                'num_source_normals',
+                'num_target_normals',
+                'num_test_normals_eval',
+                'num_test_anomalies_eval',
+                'AUC',
+                'pAUC',
+                'Recall@1%FPR',
+                'Recall@5%FPR',
+                'Recall@10%FPR',
+                'FPR@90%Recall',
+                'FPR@95%Recall',
+                'score_gap',
+                'standardized_gap',
+            ]
+        ]
+        scaling_path = 'results/hard_normal_oracle_scaling_grinder_layer5.csv'
+        scaling_df.to_csv(scaling_path, index=False)
+
+        print('\nHard-normal baseline metrics by domain')
+        print(by_domain_df.to_string(index=False))
+        print('\nHard-normal oracle scaling')
+        print(scaling_df.to_string(index=False))
+        print(f"Save by-domain diagnostics to {by_domain_path}")
+        print(f"Save top hard normals to {top_hard_path}")
+        print(f"Save hard-normal oracle scaling to {scaling_path}")
+        print(f"Save log to {save_dir}")
+        raise SystemExit
+
+    if args.source_size_sensitivity:
+        layer_idx = args.layer_filter - 1
+        X_train = train_feature_layers[layer_idx].numpy()
+        X_test = test_features_by_kind['clip_level'][layer_idx].numpy()
+        y_test = np.asarray(gt_list).astype(int)
+        test_is_source = np.asarray(source_list_machine).astype(bool)
+        train_domains = np.asarray(getattr(train_dataset, 'source_list', []))
+        train_labels = np.asarray(train_dataset.label_list).reshape(-1).astype(int)
+        train_files = np.asarray(train_dataset.file_list)
+        test_files = np.asarray(test_dataset.file_list)
+
+        source_train_idx = np.where((train_domains == 'source') & (train_labels == 0))[0]
+        target_train_idx = np.where((train_domains == 'target') & (train_labels == 0))[0]
+        if len(source_train_idx) < 990 or len(target_train_idx) != 10:
+            print(f'WARNING: expected 990 source and 10 target grinder train normals, got {len(source_train_idx)} source and {len(target_train_idx)} target.')
+        if len(source_train_idx) == 0 or len(target_train_idx) == 0:
+            raise ValueError('Source-size sensitivity requires source and target normal training clips.')
+
+        normal_idx = np.where(y_test == 0)[0]
+        anomaly_idx = np.where(y_test != 0)[0]
+        results_rows = []
+        source_counts = [100, 250, 500, 990]
+        hard_ks = [0, 10, 20, 40]
+
+        def score_source_size_variant(variant, source_bank, target_bank, eval_mask, hard_K, oracle_ablation):
+            y_eval = y_test[eval_mask]
+            X_eval = X_test[eval_mask]
+            details = genrep_domain_normalized_details(source_bank, target_bank, X_eval)
+            row = ranking_row(variant, y_eval, details['scores'], include_standardized_gap=True)
+            row.update({
+                'oracle_ablation': oracle_ablation,
+                'source_count': requested_source_count,
+                'hard_K': hard_K,
+                'num_source_normals': len(source_bank),
+                'num_target_normals': len(target_bank),
+                'num_memory_vectors': len(source_bank) + len(target_bank),
+                'num_test_normals_eval': int(np.sum(y_eval == 0)),
+                'num_test_anomalies_eval': int(np.sum(y_eval != 0)),
+            })
+            return row
+
+        print('\nSource-size sensitivity sanity checks')
+        print(f'official source normal count: {len(source_train_idx)}')
+        print(f'official target normal count: {len(target_train_idx)}')
+        print(f'test normal count: {len(normal_idx)}')
+        print(f'test anomaly count: {len(anomaly_idx)}')
+
+        for requested_source_count in source_counts:
+            if requested_source_count > len(source_train_idx):
+                print(f'skip source_count={requested_source_count}: only {len(source_train_idx)} source normals available')
+                continue
+
+            rng = np.random.default_rng(args.random_seed)
+            sampled_source_idx = rng.permutation(source_train_idx)[:requested_source_count]
+            source_bank = X_train[sampled_source_idx]
+            target_bank = X_train[target_train_idx]
+            source_bank_files = train_files[sampled_source_idx].tolist()
+            target_bank_files = train_files[target_train_idx].tolist()
+
+            baseline_details = genrep_domain_normalized_details(
+                source_bank,
+                target_bank,
+                X_test,
+                source_bank_files=source_bank_files,
+                target_bank_files=target_bank_files,
+            )
+            baseline_scores = baseline_details['scores']
+            hard_normal_order = normal_idx[np.argsort(-baseline_scores[normal_idx])]
+
+            for hard_K in hard_ks:
+                oracle_ablation = hard_K > 0
+                added_idx = hard_normal_order[:hard_K]
+                added_source_idx = added_idx[test_is_source[added_idx]]
+                added_target_idx = added_idx[~test_is_source[added_idx]]
+
+                source_parts = [source_bank]
+                target_parts = [target_bank]
+                if len(added_source_idx) > 0:
+                    source_parts.append(X_test[added_source_idx])
+                if len(added_target_idx) > 0:
+                    target_parts.append(X_test[added_target_idx])
+                source_bank_aug = np.concatenate(source_parts, axis=0)
+                target_bank_aug = np.concatenate(target_parts, axis=0)
+
+                eval_mask = np.ones(len(y_test), dtype=bool)
+                if hard_K > 0:
+                    eval_mask[added_idx] = False
+
+                variant = 'baseline' if hard_K == 0 else 'hard_topK'
+                row = score_source_size_variant(
+                    variant,
+                    source_bank_aug,
+                    target_bank_aug,
+                    eval_mask,
+                    hard_K,
+                    oracle_ablation,
+                )
+                results_rows.append(row)
+
+                print(f'\nsource_count requested: {requested_source_count}')
+                print(f'actual source normals used: {len(source_bank_aug)}')
+                print(f'target normals used: {len(target_bank_aug)}')
+                print(f'hard normals added: {hard_K}')
+                print(f'hard normals added source: {len(added_source_idx)}')
+                print(f'hard normals added target: {len(added_target_idx)}')
+                print(f'memory vector count: {len(source_bank_aug) + len(target_bank_aug)}')
+                print(f'test normals remaining: {row["num_test_normals_eval"]}')
+                print(f'test anomalies remaining: {row["num_test_anomalies_eval"]}')
+                if hard_K > 0:
+                    print('top added hard-normal file paths:')
+                    print(pd.DataFrame({
+                        'file_path': test_files[added_idx[:min(5, len(added_idx))]],
+                        'score': baseline_scores[added_idx[:min(5, len(added_idx))]],
+                    }).to_string(index=False))
+
+        os.makedirs('results', exist_ok=True)
+        results_df = pd.DataFrame(results_rows)
+        results_df = results_df[
+            [
+                'variant',
+                'oracle_ablation',
+                'source_count',
+                'hard_K',
+                'num_source_normals',
+                'num_target_normals',
+                'num_memory_vectors',
+                'num_test_normals_eval',
+                'num_test_anomalies_eval',
+                'AUC',
+                'pAUC',
+                'Recall@1%FPR',
+                'Recall@5%FPR',
+                'Recall@10%FPR',
+                'FPR@90%Recall',
+                'FPR@95%Recall',
+                'score_gap',
+                'standardized_gap',
+            ]
+        ]
+        results_path = 'results/source_size_sensitivity_grinder_layer5.csv'
+        results_df.to_csv(results_path, index=False)
+        print('\nSource-size sensitivity: grinder layer 5')
+        print(results_df.to_string(index=False))
+        print(f"Save source-size sensitivity results to {results_path}")
+        print(f"Save log to {save_dir}")
+        raise SystemExit
+
+    if args.hard_normal_memmixup_tradeoff:
+        layer_idx = args.layer_filter - 1
+        X_train = train_feature_layers[layer_idx].numpy()
+        X_test = test_features_by_kind['clip_level'][layer_idx].numpy()
+        y_test = np.asarray(gt_list).astype(int)
+        test_is_source = np.asarray(source_list_machine).astype(bool)
+        train_domains = np.asarray(getattr(train_dataset, 'source_list', []))
+        train_labels = np.asarray(train_dataset.label_list).reshape(-1).astype(int)
+
+        source_train_idx = np.where((train_domains == 'source') & (train_labels == 0))[0]
+        target_train_idx = np.where((train_domains == 'target') & (train_labels == 0))[0]
+        if len(source_train_idx) == 0 or len(target_train_idx) == 0:
+            raise ValueError('Hard-normal MemMixup tradeoff requires source and target normal training clips.')
+
+        normal_idx = np.where(y_test == 0)[0]
+        anomaly_idx = np.where(y_test != 0)[0]
+        source_counts = [100, 990]
+        hard_ks = [0, 20, 40]
+        mix_ks = [0, 1, 2, 5, 10]
+        tradeoff_rows = []
+
+        def build_target_bank_with_mixup(source_bank_current, target_original_current, mix_k):
+            if mix_k == 0:
+                return target_original_current, 0
+            dist_matrix = calc_dist_matrix(
+                torch.as_tensor(target_original_current, dtype=torch.float32),
+                torch.as_tensor(source_bank_current, dtype=torch.float32),
+            )
+            _, neighbor_idx = torch.topk(dist_matrix, k=mix_k, dim=1, largest=False)
+            neighbor_idx = neighbor_idx.cpu().detach().numpy()
+            mixed_batches = []
+            for target_id, source_ids in enumerate(neighbor_idx):
+                nearest_sources = source_bank_current[source_ids]
+                mixed_batches.append(0.9 * target_original_current[target_id] + 0.1 * nearest_sources)
+            mixed_features = np.concatenate(mixed_batches, axis=0)
+            return np.concatenate([target_original_current, mixed_features], axis=0), len(mixed_features)
+
+        print('\nHard-normal MemMixup tradeoff sanity checks')
+        print(f'official source normal count: {len(source_train_idx)}')
+        print(f'official target normal count: {len(target_train_idx)}')
+        print(f'test normal count: {len(normal_idx)}')
+        print(f'test anomaly count: {len(anomaly_idx)}')
+
+        for source_count in source_counts:
+            if source_count > len(source_train_idx):
+                print(f'skip source_count={source_count}: only {len(source_train_idx)} source normals available')
+                continue
+
+            rng = np.random.default_rng(args.random_seed)
+            sampled_source_idx = rng.permutation(source_train_idx)[:source_count]
+            source_bank_base = X_train[sampled_source_idx]
+            target_bank_base = X_train[target_train_idx]
+
+            baseline_details = genrep_domain_normalized_details(
+                source_bank_base,
+                target_bank_base,
+                X_test,
+            )
+            baseline_scores = baseline_details['scores']
+            hard_normal_order = normal_idx[np.argsort(-baseline_scores[normal_idx])]
+
+            for hard_K in hard_ks:
+                added_idx = hard_normal_order[:hard_K]
+                added_source_idx = added_idx[test_is_source[added_idx]]
+                added_target_idx = added_idx[~test_is_source[added_idx]]
+
+                source_parts = [source_bank_base]
+                target_original_parts = [target_bank_base]
+                if len(added_source_idx) > 0:
+                    source_parts.append(X_test[added_source_idx])
+                if len(added_target_idx) > 0:
+                    target_original_parts.append(X_test[added_target_idx])
+                source_bank_current = np.concatenate(source_parts, axis=0)
+                target_original_current = np.concatenate(target_original_parts, axis=0)
+
+                eval_mask = np.ones(len(y_test), dtype=bool)
+                if hard_K > 0:
+                    eval_mask[added_idx] = False
+                y_eval = y_test[eval_mask]
+                X_eval = X_test[eval_mask]
+
+                for mix_k in mix_ks:
+                    target_bank_current, num_target_mixed = build_target_bank_with_mixup(
+                        source_bank_current,
+                        target_original_current,
+                        mix_k,
+                    )
+                    details = genrep_domain_normalized_details(
+                        source_bank_current,
+                        target_bank_current,
+                        X_eval,
+                    )
+                    if hard_K == 0 and mix_k == 0:
+                        variant = 'baseline'
+                    elif hard_K == 0:
+                        variant = 'memmix'
+                    elif mix_k == 0:
+                        variant = 'hard_topK'
+                    else:
+                        variant = 'hard_topK_memmix'
+
+                    row = ranking_row(variant, y_eval, details['scores'], include_standardized_gap=True)
+                    num_memory_vectors = len(source_bank_current) + len(target_bank_current)
+                    row.update({
+                        'oracle_ablation': hard_K > 0,
+                        'source_count': source_count,
+                        'hard_K': hard_K,
+                        'mix_Ks': mix_k,
+                        'num_source_normals': len(source_bank_current),
+                        'num_target_original': len(target_original_current),
+                        'num_target_mixed': num_target_mixed,
+                        'num_memory_vectors': num_memory_vectors,
+                        'relative_memory_cost_vs_1000': num_memory_vectors / 1000,
+                        'num_test_normals_eval': int(np.sum(y_eval == 0)),
+                        'num_test_anomalies_eval': int(np.sum(y_eval != 0)),
+                    })
+                    tradeoff_rows.append(row)
+
+                    print(f'\nsource_count: {source_count}')
+                    print(f'hard_K: {hard_K}')
+                    print(f'mix_Ks: {mix_k}')
+                    print(f'source normals used: {len(source_bank_current)}')
+                    print(f'original target normals used: {len(target_original_current)}')
+                    print(f'mixed target features created: {num_target_mixed}')
+                    print(f'total memory vectors: {num_memory_vectors}')
+                    print(f'relative memory cost: {num_memory_vectors / 1000}')
+                    print(f'test normals remaining: {row["num_test_normals_eval"]}')
+                    print(f'test anomalies remaining: {row["num_test_anomalies_eval"]}')
+                    print(f'pAUC: {row["pAUC"]}')
+                    print(f'Recall@5%FPR: {row["Recall@5%FPR"]}')
+
+        os.makedirs('results', exist_ok=True)
+        tradeoff_df = pd.DataFrame(tradeoff_rows)
+        tradeoff_df = tradeoff_df[
+            [
+                'variant',
+                'oracle_ablation',
+                'source_count',
+                'hard_K',
+                'mix_Ks',
+                'num_source_normals',
+                'num_target_original',
+                'num_target_mixed',
+                'num_memory_vectors',
+                'relative_memory_cost_vs_1000',
+                'num_test_normals_eval',
+                'num_test_anomalies_eval',
+                'AUC',
+                'pAUC',
+                'Recall@1%FPR',
+                'Recall@5%FPR',
+                'Recall@10%FPR',
+                'FPR@90%Recall',
+                'FPR@95%Recall',
+                'score_gap',
+                'standardized_gap',
+            ]
+        ]
+        tradeoff_path = 'results/hard_normal_memmixup_tradeoff_grinder_layer5.csv'
+        tradeoff_df.to_csv(tradeoff_path, index=False)
+        print('\nHard-normal MemMixup tradeoff: grinder layer 5')
+        print(tradeoff_df.to_string(index=False))
+        print(f"Save hard-normal MemMixup tradeoff results to {tradeoff_path}")
+        print(f"Save log to {save_dir}")
+        raise SystemExit
+
+    if args.target_normal_scaling:
+        layer_idx = args.layer_filter - 1
+        X_train = train_feature_layers[layer_idx].numpy()
+        X_test = test_features_by_kind['clip_level'][layer_idx].numpy()
+        y_test = np.asarray(gt_list).astype(int)
+        test_is_source = np.asarray(source_list_machine).astype(bool)
+        train_domains = np.asarray(getattr(train_dataset, 'source_list', []))
+        train_labels = np.asarray(train_dataset.label_list).reshape(-1).astype(int)
+
+        source_train_idx = np.where((train_domains == 'source') & (train_labels == 0))[0]
+        official_target_train_idx = np.where((train_domains == 'target') & (train_labels == 0))[0]
+        if len(source_train_idx) == 0 or len(official_target_train_idx) == 0:
+            raise ValueError('Target-normal scaling requires source and target normal training clips.')
+
+        source_bank = X_train[source_train_idx]
+        official_target_bank = X_train[official_target_train_idx]
+        oracle_target_test_idx = np.where((y_test == 0) & (~test_is_source))[0]
+        rng = np.random.default_rng(args.random_seed)
+        oracle_order = rng.permutation(oracle_target_test_idx)
+
+        official_target_count = len(official_target_train_idx)
+        all_available_count = official_target_count + len(oracle_target_test_idx)
+        requested_counts = [10, 25, 50, 100, 200, 'all_available']
+        scaling_rows = []
+
+        print('\nTarget-normal scaling sanity checks')
+        print(f'source normal count: {len(source_train_idx)}')
+        print(f'official target normal count: {official_target_count}')
+        print(f'available oracle target normal count: {len(oracle_target_test_idx)}')
+        if not args.allow_oracle_test_normals:
+            print('official mode: no larger official target-normal counts are available beyond 10')
+
+        for requested_count in requested_counts:
+            if requested_count == 'all_available':
+                target_count = all_available_count
+                variant = 'target_count_all_available'
+            else:
+                target_count = requested_count
+                variant = f'target_count_{target_count}'
+
+            if target_count < official_target_count:
+                print(f'skip {variant}: requested fewer than official target normals')
+                continue
+            if target_count > official_target_count and not args.allow_oracle_test_normals:
+                print(f'skip {variant}: requires oracle test normals')
+                continue
+            if target_count > all_available_count:
+                print(f'skip {variant}: requested {target_count}, but only {all_available_count} confirmed target normals are available')
+                continue
+            if requested_count == 'all_available' and target_count == official_target_count and len(scaling_rows) > 0:
+                print(f'skip {variant}: same target count as official mode')
+                continue
+
+            num_oracle_needed = max(0, target_count - official_target_count)
+            selected_oracle_idx = oracle_order[:num_oracle_needed]
+            oracle_ablation = num_oracle_needed > 0
+            target_bank_parts = [official_target_bank]
+            if num_oracle_needed > 0:
+                target_bank_parts.append(X_test[selected_oracle_idx])
+            target_bank = np.concatenate(target_bank_parts, axis=0)
+
+            eval_mask = np.ones(len(y_test), dtype=bool)
+            if num_oracle_needed > 0:
+                eval_mask[selected_oracle_idx] = False
+            y_eval = y_test[eval_mask]
+            X_eval = X_test[eval_mask]
+
+            num_test_normals_eval = int(np.sum(y_eval == 0))
+            num_test_anomalies_eval = int(np.sum(y_eval != 0))
+            print(f'\nvariant: {variant}')
+            print(f'source normal count: {len(source_train_idx)}')
+            print(f'official target normal count: {official_target_count}')
+            print(f'extra oracle target normal count: {num_oracle_needed}')
+            print(f'total target normals used: {len(target_bank)}')
+            print(f'test normals remaining for evaluation: {num_test_normals_eval}')
+            print(f'test anomalies remaining for evaluation: {num_test_anomalies_eval}')
+            print(f'oracle_ablation: {oracle_ablation}')
+
+            if num_test_normals_eval == 0 or num_test_anomalies_eval == 0:
+                print(f'skip {variant}: evaluation requires both normal and anomaly clips')
+                continue
+
+            scores = genrep_domain_normalized_scores(source_bank, target_bank, X_eval)
+            row = ranking_row(variant, y_eval, scores, include_standardized_gap=True)
+            row.update({
+                'oracle_ablation': oracle_ablation,
+                'target_count': target_count,
+                'num_source_normals': len(source_train_idx),
+                'num_target_normals_used': len(target_bank),
+                'num_test_normals_eval': num_test_normals_eval,
+                'num_test_anomalies_eval': num_test_anomalies_eval,
+            })
+            scaling_rows.append(row)
+
+        os.makedirs('results', exist_ok=True)
+        scaling_df = pd.DataFrame(scaling_rows)
+        scaling_df = scaling_df[
+            [
+                'variant',
+                'oracle_ablation',
+                'target_count',
+                'num_source_normals',
+                'num_target_normals_used',
+                'num_test_normals_eval',
+                'num_test_anomalies_eval',
+                'AUC',
+                'pAUC',
+                'Recall@1%FPR',
+                'Recall@5%FPR',
+                'Recall@10%FPR',
+                'FPR@90%Recall',
+                'FPR@95%Recall',
+                'score_gap',
+                'standardized_gap',
+            ]
+        ]
+        scaling_path = 'results/target_normal_scaling_grinder_layer5.csv'
+        scaling_df.to_csv(scaling_path, index=False)
+        print('\nTarget-normal scaling: grinder layer 5')
+        print(scaling_df.to_string(index=False))
+        print(f"Save target-normal scaling results to {scaling_path}")
+        print(f"Save log to {save_dir}")
+        raise SystemExit
 
     if args.mahalanobis_pca_comparison:
         layer_idx = args.layer_filter - 1
