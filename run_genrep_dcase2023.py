@@ -55,6 +55,7 @@ parser.add_argument('--hard_normal_memmixup_tradeoff', action="store_true", defa
 parser.add_argument('--refined_memory_scoring_sweep', action="store_true", default=False, help='Run grinder/layer-5 refined-memory scoring sweep')
 parser.add_argument('--refined_memory_pca_knn_sweep', action="store_true", default=False, help='Run grinder/layer-5 refined-memory PCA-kNN dimensionality sweep')
 parser.add_argument('--all_machines_best_refined', action="store_true", default=False, help='Run best refined-memory oracle setup across all DCASE2023 eval machines')
+parser.add_argument('--all_machines_layer_sweep_refined', action="store_true", default=False, help='Run refined-memory oracle layer sweep across all DCASE2023 eval machines')
 parser.add_argument('--random_seed', type=int, default=0, help='Random seed for deterministic ablations')
 
 args = parser.parse_args()
@@ -182,6 +183,15 @@ if args.all_machines_best_refined:
     args.train_split = 'add'
     args.eval_split = 'test'
     args.scoring_mode = 'clip_level'
+if args.all_machines_layer_sweep_refined:
+    args.model_name = 'beats_ft1'
+    args.top_k = 1
+    args.temporal_pooling = True
+    args.spectral_pooling = False
+    args.n_mix_support = None
+    args.train_split = 'add'
+    args.eval_split = 'test'
+    args.scoring_mode = 'clip_level'
 
 model_name = args.model_name
 pt_model_dir = args.pretrained_model_dir
@@ -195,9 +205,9 @@ train_split = args.train_split
 top_k = args.top_k
 batch_size = args.batch_size
 pooling_feature = None
-temporal_pooling = args.temporal_pooling or args.scoring_mode in ['frame_level', 'mahalanobis_pca'] or args.frame_level_comparison or args.mahalanobis_pca_comparison or args.representation_audit or args.pseudo_anomaly_comparison or args.boundary_pseudo_comparison or args.radius_boundary_pseudo_comparison or args.target_normal_scaling or args.hard_normal_diagnostics or args.source_size_sensitivity or args.hard_normal_memmixup_tradeoff or args.refined_memory_scoring_sweep or args.refined_memory_pca_knn_sweep or args.all_machines_best_refined
+temporal_pooling = args.temporal_pooling or args.scoring_mode in ['frame_level', 'mahalanobis_pca'] or args.frame_level_comparison or args.mahalanobis_pca_comparison or args.representation_audit or args.pseudo_anomaly_comparison or args.boundary_pseudo_comparison or args.radius_boundary_pseudo_comparison or args.target_normal_scaling or args.hard_normal_diagnostics or args.source_size_sensitivity or args.hard_normal_memmixup_tradeoff or args.refined_memory_scoring_sweep or args.refined_memory_pca_knn_sweep or args.all_machines_best_refined or args.all_machines_layer_sweep_refined
 spectral_pooling = args.spectral_pooling
-if (args.scoring_mode in ['frame_level', 'mahalanobis_pca'] or args.frame_level_comparison or args.mahalanobis_pca_comparison or args.representation_audit or args.pseudo_anomaly_comparison or args.boundary_pseudo_comparison or args.radius_boundary_pseudo_comparison or args.target_normal_scaling or args.hard_normal_diagnostics or args.source_size_sensitivity or args.hard_normal_memmixup_tradeoff or args.refined_memory_scoring_sweep or args.refined_memory_pca_knn_sweep or args.all_machines_best_refined) and spectral_pooling:
+if (args.scoring_mode in ['frame_level', 'mahalanobis_pca'] or args.frame_level_comparison or args.mahalanobis_pca_comparison or args.representation_audit or args.pseudo_anomaly_comparison or args.boundary_pseudo_comparison or args.radius_boundary_pseudo_comparison or args.target_normal_scaling or args.hard_normal_diagnostics or args.source_size_sensitivity or args.hard_normal_memmixup_tradeoff or args.refined_memory_scoring_sweep or args.refined_memory_pca_knn_sweep or args.all_machines_best_refined or args.all_machines_layer_sweep_refined) and spectral_pooling:
     raise ValueError('frame_level and mahalanobis_pca scoring use temporal-pooled train memory and are incompatible with --spectral_pooling')
 if temporal_pooling:
     pooling_feature = "temporal"
@@ -241,6 +251,8 @@ if args.refined_memory_pca_knn_sweep:
     scoring_condition = '_refined_memory_pca_knn_sweep'
 if args.all_machines_best_refined:
     scoring_condition = '_all_machines_best_refined'
+if args.all_machines_layer_sweep_refined:
+    scoring_condition = '_all_machines_layer_sweep_refined'
 log_condition = f'DNASD_model_name{model_name}_topk{top_k}_trainsplit{train_split}_evalsplit{eval_split}_pooling{pooling_feature}_n_mix_support{n_mix_support}_alpha{alpha}{scoring_condition}'
 save_dir = f"out/{dataset_name}_test/patch_diff_{model_name}/{log_condition}/log_{time.strftime('%Y%m%d-%H%M%S')}"
 if not (args.pseudo_anomaly_comparison or args.boundary_pseudo_comparison or args.radius_boundary_pseudo_comparison):
@@ -711,6 +723,8 @@ df_log_wo_norm = pd.DataFrame()
 comparison_rows = []
 all_machines_best_rows = []
 all_machines_hard_rows = []
+all_machines_layer_rows = []
+all_machines_layer_hard_rows = []
 
 if args.frame_level_comparison:
     score_variants = [
@@ -896,6 +910,193 @@ for class_name in machine_names:
 
     gt_source = gt_list[(source_list_machine == True) | (gt_list != 0)]
     gt_target = gt_list[(source_list_machine == False) | (gt_list != 0)]
+
+    if args.all_machines_layer_sweep_refined:
+        y_test = np.asarray(gt_list).astype(int)
+        test_is_source = np.asarray(source_list_machine).astype(bool)
+        test_domains = np.where(test_is_source, 'source', 'target')
+        test_files = np.asarray(test_dataset.file_list)
+        train_domains = np.asarray(getattr(train_dataset, 'source_list', []))
+        train_labels = np.asarray(train_dataset.label_list).reshape(-1).astype(int)
+
+        source_train_idx = np.where((train_domains == 'source') & (train_labels == 0))[0]
+        target_train_idx = np.where((train_domains == 'target') & (train_labels == 0))[0]
+        if len(source_train_idx) == 0 or len(target_train_idx) == 0:
+            print(f'WARNING: skip {class_name}: missing source or target official normal train clips')
+            continue
+
+        normal_idx = np.where(y_test == 0)[0]
+        anomaly_idx = np.where(y_test != 0)[0]
+        source_count_requested = 100
+        hard_K_requested = 40
+        source_count_used = min(source_count_requested, len(source_train_idx))
+        hard_K_used = min(hard_K_requested, len(normal_idx))
+        if len(source_train_idx) < source_count_requested:
+            print(f'WARNING: {class_name} has only {len(source_train_idx)} source normals; using all available.')
+        if len(normal_idx) < hard_K_requested:
+            print(f'WARNING: {class_name} has only {len(normal_idx)} confirmed-normal test clips; using all available as hard normals.')
+
+        rng = np.random.default_rng(args.random_seed)
+        sampled_source_idx = rng.permutation(source_train_idx)[:source_count_used]
+
+        def build_layer_sweep_target_with_mixup(source_bank_current, target_original_current, mix_k):
+            if mix_k == 0:
+                return target_original_current, 0
+            dist_matrix = calc_dist_matrix(
+                torch.as_tensor(target_original_current, dtype=torch.float32),
+                torch.as_tensor(source_bank_current, dtype=torch.float32),
+            )
+            _, neighbor_idx = torch.topk(dist_matrix, k=mix_k, dim=1, largest=False)
+            neighbor_idx = neighbor_idx.cpu().detach().numpy()
+            mixed_batches = []
+            for target_id, source_ids in enumerate(neighbor_idx):
+                nearest_sources = source_bank_current[source_ids]
+                mixed_batches.append(0.9 * target_original_current[target_id] + 0.1 * nearest_sources)
+            mixed_features = np.concatenate(mixed_batches, axis=0)
+            return np.concatenate([target_original_current, mixed_features], axis=0), len(mixed_features)
+
+        def make_layer_sweep_row(
+                layer_value,
+                variant,
+                oracle_ablation,
+                source_count_used_value,
+                hard_K_used_value,
+                hard_source_count,
+                hard_target_count,
+                mix_Ks,
+                source_bank_current,
+                target_original_current,
+                target_bank_current,
+                num_target_mixed,
+                eval_mask,
+                X_test_layer,
+        ):
+            y_eval = y_test[eval_mask]
+            X_eval = X_test_layer[eval_mask]
+            details = genrep_domain_normalized_details(
+                source_bank_current,
+                target_bank_current,
+                X_eval,
+                knn_k=1,
+            )
+            row = {
+                'machine': class_name,
+                'layer': layer_value,
+                'variant': variant,
+                'oracle_ablation': oracle_ablation,
+                'source_count_used': source_count_used_value,
+                'official_target_count': len(target_train_idx),
+                'hard_K_used': hard_K_used_value,
+                'hard_source_count': hard_source_count,
+                'hard_target_count': hard_target_count,
+                'mix_Ks': mix_Ks,
+                'knn_k': 1,
+                'num_source_normals': len(source_bank_current),
+                'num_target_original': len(target_original_current),
+                'num_target_mixed': num_target_mixed,
+                'num_memory_vectors': len(source_bank_current) + len(target_bank_current),
+                'num_test_normals_eval': int(np.sum(y_eval == 0)),
+                'num_test_anomalies_eval': int(np.sum(y_eval != 0)),
+            }
+            row.update(safe_ranking_metrics(y_eval, details['scores']))
+            return row
+
+        for layer_value in [3, 4, 5, 6]:
+            layer_idx = layer_value - 1
+            X_train_layer = train_feature_layers[layer_idx].numpy()
+            X_test_layer = test_features_by_kind['clip_level'][layer_idx].numpy()
+
+            source_full_bank = X_train_layer[source_train_idx]
+            target_official_bank = X_train_layer[target_train_idx]
+            source_small_bank = X_train_layer[sampled_source_idx]
+
+            baseline_eval_mask = np.ones(len(y_test), dtype=bool)
+            baseline_row = make_layer_sweep_row(
+                layer_value,
+                'baseline_full',
+                False,
+                len(source_train_idx),
+                0,
+                0,
+                0,
+                0,
+                source_full_bank,
+                target_official_bank,
+                target_official_bank,
+                0,
+                baseline_eval_mask,
+                X_test_layer,
+            )
+
+            hard_rank_details = genrep_domain_normalized_details(
+                source_small_bank,
+                target_official_bank,
+                X_test_layer,
+                knn_k=1,
+            )
+            hard_scores = hard_rank_details['scores']
+            hard_order = normal_idx[np.argsort(-hard_scores[normal_idx])]
+            selected_hard_idx = hard_order[:hard_K_used]
+            hard_source_idx = selected_hard_idx[test_is_source[selected_hard_idx]]
+            hard_target_idx = selected_hard_idx[~test_is_source[selected_hard_idx]]
+
+            for rank, test_idx in enumerate(selected_hard_idx, start=1):
+                domain = test_domains[test_idx]
+                all_machines_layer_hard_rows.append({
+                    'machine': class_name,
+                    'layer': layer_value,
+                    'rank': rank,
+                    'file_path': test_files[test_idx],
+                    'section_id': section_id_from_file(test_files[test_idx]),
+                    'domain': domain,
+                    'score': hard_scores[test_idx],
+                    'bank_type': domain,
+                    'excluded_from_eval': True,
+                })
+
+            source_refined_parts = [source_small_bank]
+            target_refined_parts = [target_official_bank]
+            if len(hard_source_idx) > 0:
+                source_refined_parts.append(X_test_layer[hard_source_idx])
+            if len(hard_target_idx) > 0:
+                target_refined_parts.append(X_test_layer[hard_target_idx])
+            source_refined_bank = np.concatenate(source_refined_parts, axis=0)
+            target_refined_original = np.concatenate(target_refined_parts, axis=0)
+            target_refined_bank, num_target_mixed = build_layer_sweep_target_with_mixup(
+                source_refined_bank,
+                target_refined_original,
+                1,
+            )
+            refined_eval_mask = np.ones(len(y_test), dtype=bool)
+            refined_eval_mask[selected_hard_idx] = False
+            refined_row = make_layer_sweep_row(
+                layer_value,
+                'refined_100src_hard40_mix1',
+                True,
+                source_count_used,
+                hard_K_used,
+                len(hard_source_idx),
+                len(hard_target_idx),
+                1,
+                source_refined_bank,
+                target_refined_original,
+                target_refined_bank,
+                num_target_mixed,
+                refined_eval_mask,
+                X_test_layer,
+            )
+            all_machines_layer_rows.extend([baseline_row, refined_row])
+
+            print(f'\nLayer sweep sanity: {class_name} layer {layer_value}')
+            print(f'source count: {len(source_train_idx)}')
+            print(f'target count: {len(target_train_idx)}')
+            print(f'hard normals selected: {hard_K_used}')
+            print(f'memory vectors baseline: {baseline_row["num_memory_vectors"]}')
+            print(f'memory vectors refined: {refined_row["num_memory_vectors"]}')
+            print(f'pAUC baseline/refined: {baseline_row["pAUC"]} / {refined_row["pAUC"]}')
+            print(f'Recall@5%FPR baseline/refined: {baseline_row["Recall@5%FPR"]} / {refined_row["Recall@5%FPR"]}')
+
+        continue
 
     if args.all_machines_best_refined:
         layer_idx = args.layer_filter - 1
@@ -3059,6 +3260,161 @@ for class_name in machine_names:
             encoding='utf-8', index=False, header=False)
         results_dec_best.to_csv(sub_path_mb + '/decision_result_' + class_name + '_section_00' + '_test.csv',
             encoding='utf-8', index=False, header=False)
+
+if args.all_machines_layer_sweep_refined:
+    os.makedirs('results', exist_ok=True)
+    results_df = pd.DataFrame(all_machines_layer_rows)
+    if len(results_df) == 0:
+        raise ValueError('No machine rows were produced for --all_machines_layer_sweep_refined')
+
+    result_columns = [
+        'machine',
+        'layer',
+        'variant',
+        'oracle_ablation',
+        'source_count_used',
+        'official_target_count',
+        'hard_K_used',
+        'hard_source_count',
+        'hard_target_count',
+        'mix_Ks',
+        'knn_k',
+        'num_source_normals',
+        'num_target_original',
+        'num_target_mixed',
+        'num_memory_vectors',
+        'num_test_normals_eval',
+        'num_test_anomalies_eval',
+        'AUC',
+        'pAUC',
+        'Recall@1%FPR',
+        'Recall@5%FPR',
+        'Recall@10%FPR',
+        'FPR@90%Recall',
+        'FPR@95%Recall',
+        'score_gap',
+        'standardized_gap',
+    ]
+    results_df = results_df[result_columns]
+
+    hard_df = pd.DataFrame(all_machines_layer_hard_rows)
+    hard_columns = [
+        'machine',
+        'layer',
+        'rank',
+        'file_path',
+        'section_id',
+        'domain',
+        'score',
+        'bank_type',
+        'excluded_from_eval',
+    ]
+    hard_df = hard_df[hard_columns] if len(hard_df) > 0 else pd.DataFrame(columns=hard_columns)
+
+    metric_columns = [
+        'source_count_used',
+        'official_target_count',
+        'hard_K_used',
+        'hard_source_count',
+        'hard_target_count',
+        'mix_Ks',
+        'knn_k',
+        'num_source_normals',
+        'num_target_original',
+        'num_target_mixed',
+        'num_memory_vectors',
+        'num_test_normals_eval',
+        'num_test_anomalies_eval',
+        'AUC',
+        'pAUC',
+        'Recall@1%FPR',
+        'Recall@5%FPR',
+        'Recall@10%FPR',
+        'FPR@90%Recall',
+        'FPR@95%Recall',
+        'score_gap',
+        'standardized_gap',
+    ]
+    summary_rows = []
+    for (variant_name, layer_value), group_df in results_df.groupby(['variant', 'layer'], sort=False):
+        row = {
+            'summary_type': 'macro_mean_by_variant_layer',
+            'machine': 'macro_mean',
+            'selection_metric': pd.NA,
+            'selected_layer': layer_value,
+            'variant': variant_name,
+            'layer': layer_value,
+            'oracle_ablation': bool(group_df['oracle_ablation'].iloc[0]),
+        }
+        for col in metric_columns:
+            row[col] = pd.to_numeric(group_df[col], errors='coerce').mean()
+        summary_rows.append(row)
+
+    layer5_df = results_df[results_df['layer'] == 5]
+    for variant_name, group_df in layer5_df.groupby('variant', sort=False):
+        row = {
+            'summary_type': 'fixed_layer5_macro_result',
+            'machine': 'macro_mean',
+            'selection_metric': 'fixed_layer5',
+            'selected_layer': 5,
+            'variant': variant_name,
+            'layer': 5,
+            'oracle_ablation': bool(group_df['oracle_ablation'].iloc[0]),
+        }
+        for col in metric_columns:
+            row[col] = pd.to_numeric(group_df[col], errors='coerce').mean()
+        summary_rows.append(row)
+
+    refined_df = results_df[results_df['variant'] == 'refined_100src_hard40_mix1']
+    for machine_name, machine_df in refined_df.groupby('machine', sort=False):
+        for metric_name, summary_type in [
+            ('pAUC', 'oracle_best_layer_by_pAUC'),
+            ('Recall@5%FPR', 'oracle_best_layer_by_Recall@5%FPR'),
+        ]:
+            metric_values = pd.to_numeric(machine_df[metric_name], errors='coerce')
+            if metric_values.notna().any():
+                best_idx = metric_values.idxmax()
+                best_row = machine_df.loc[best_idx].to_dict()
+                row = {
+                    'summary_type': summary_type,
+                    'machine': machine_name,
+                    'selection_metric': metric_name,
+                    'selected_layer': best_row['layer'],
+                    'variant': best_row['variant'],
+                    'layer': best_row['layer'],
+                    'oracle_ablation': best_row['oracle_ablation'],
+                }
+                for col in metric_columns:
+                    row[col] = best_row[col]
+                summary_rows.append(row)
+
+    summary_df = pd.DataFrame(summary_rows)
+    summary_columns = [
+        'summary_type',
+        'machine',
+        'selection_metric',
+        'selected_layer',
+        'variant',
+        'layer',
+        'oracle_ablation',
+    ] + metric_columns
+    summary_df = summary_df[summary_columns]
+
+    result_path = 'results/all_machines_layer_sweep_refined_layer3_6.csv'
+    hard_path = 'results/all_machines_layer_sweep_hard_normals_layer3_6.csv'
+    summary_path = 'results/all_machines_layer_sweep_refined_summary.csv'
+    results_df.to_csv(result_path, index=False)
+    hard_df.to_csv(hard_path, index=False)
+    summary_df.to_csv(summary_path, index=False)
+    print('\nAll machines layer sweep refined rows')
+    print(results_df.to_string(index=False))
+    print('\nAll machines layer sweep summary')
+    print(summary_df.to_string(index=False))
+    print(f"Save layer sweep rows to {result_path}")
+    print(f"Save selected hard-normal details to {hard_path}")
+    print(f"Save layer sweep summary to {summary_path}")
+    print(f"Save log to {save_dir}")
+    raise SystemExit
 
 if args.all_machines_best_refined:
     os.makedirs('results', exist_ok=True)
