@@ -15,6 +15,7 @@ from sklearn.decomposition import PCA
 from sklearn.linear_model import LogisticRegression
 from sklearn.model_selection import train_test_split
 from sklearn.model_selection import StratifiedKFold
+from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
 import argparse
@@ -42,6 +43,9 @@ parser.add_argument('--layer_filter', type=int, default=None, help='Optional sin
 parser.add_argument('--frame_level_comparison', action="store_true", default=False, help='Run grinder/layer-4 temporal baseline vs frame-level comparison')
 parser.add_argument('--mahalanobis_pca_comparison', action="store_true", default=False, help='Run grinder/layer-4 temporal kNN split baseline vs PCA-Mahalanobis comparison')
 parser.add_argument('--representation_audit', action="store_true", default=False, help='Run grinder layers 3-6 kNN vs supervised linear probe representation audit')
+parser.add_argument('--pseudo_anomaly_comparison', action="store_true", default=False, help='Run grinder/layer-5 kNN split baseline vs embedding pseudo-anomaly linear scorers')
+parser.add_argument('--boundary_pseudo_comparison', action="store_true", default=False, help='Run grinder/layer-5 boundary-filtered PCA pseudo-anomaly scoring')
+parser.add_argument('--radius_boundary_pseudo_comparison', action="store_true", default=False, help='Run grinder/layer-5 radius-matched boundary PCA pseudo-anomaly scoring')
 
 args = parser.parse_args()
 if args.frame_level_comparison:
@@ -68,6 +72,30 @@ if args.representation_audit:
     args.spectral_pooling = False
     args.n_mix_support = None
     args.machine_filter = 'grinder'
+if args.pseudo_anomaly_comparison:
+    args.model_name = 'beats_ft1'
+    args.top_k = 1
+    args.temporal_pooling = True
+    args.spectral_pooling = False
+    args.n_mix_support = None
+    args.machine_filter = 'grinder'
+    args.layer_filter = 5
+if args.boundary_pseudo_comparison:
+    args.model_name = 'beats_ft1'
+    args.top_k = 1
+    args.temporal_pooling = True
+    args.spectral_pooling = False
+    args.n_mix_support = None
+    args.machine_filter = 'grinder'
+    args.layer_filter = 5
+if args.radius_boundary_pseudo_comparison:
+    args.model_name = 'beats_ft1'
+    args.top_k = 1
+    args.temporal_pooling = True
+    args.spectral_pooling = False
+    args.n_mix_support = None
+    args.machine_filter = 'grinder'
+    args.layer_filter = 5
 
 model_name = args.model_name
 pt_model_dir = args.pretrained_model_dir
@@ -81,9 +109,9 @@ train_split = args.train_split
 top_k = args.top_k
 batch_size = args.batch_size
 pooling_feature = None
-temporal_pooling = args.temporal_pooling or args.scoring_mode in ['frame_level', 'mahalanobis_pca'] or args.frame_level_comparison or args.mahalanobis_pca_comparison or args.representation_audit
+temporal_pooling = args.temporal_pooling or args.scoring_mode in ['frame_level', 'mahalanobis_pca'] or args.frame_level_comparison or args.mahalanobis_pca_comparison or args.representation_audit or args.pseudo_anomaly_comparison or args.boundary_pseudo_comparison or args.radius_boundary_pseudo_comparison
 spectral_pooling = args.spectral_pooling
-if (args.scoring_mode in ['frame_level', 'mahalanobis_pca'] or args.frame_level_comparison or args.mahalanobis_pca_comparison or args.representation_audit) and spectral_pooling:
+if (args.scoring_mode in ['frame_level', 'mahalanobis_pca'] or args.frame_level_comparison or args.mahalanobis_pca_comparison or args.representation_audit or args.pseudo_anomaly_comparison or args.boundary_pseudo_comparison or args.radius_boundary_pseudo_comparison) and spectral_pooling:
     raise ValueError('frame_level and mahalanobis_pca scoring use temporal-pooled train memory and are incompatible with --spectral_pooling')
 if temporal_pooling:
     pooling_feature = "temporal"
@@ -107,9 +135,16 @@ if args.mahalanobis_pca_comparison:
     scoring_condition = '_mahalanobis_pca_comparison'
 if args.representation_audit:
     scoring_condition = '_representation_audit'
+if args.pseudo_anomaly_comparison:
+    scoring_condition = '_pseudo_anomaly_comparison'
+if args.boundary_pseudo_comparison:
+    scoring_condition = '_boundary_pseudo_comparison'
+if args.radius_boundary_pseudo_comparison:
+    scoring_condition = '_radius_boundary_pseudo_comparison'
 log_condition = f'DNASD_model_name{model_name}_topk{top_k}_trainsplit{train_split}_evalsplit{eval_split}_pooling{pooling_feature}_n_mix_support{n_mix_support}_alpha{alpha}{scoring_condition}'
 save_dir = f"out/{dataset_name}_test/patch_diff_{model_name}/{log_condition}/log_{time.strftime('%Y%m%d-%H%M%S')}"
-os.makedirs(save_dir, exist_ok=True)
+if not (args.pseudo_anomaly_comparison or args.boundary_pseudo_comparison or args.radius_boundary_pseudo_comparison):
+    os.makedirs(save_dir, exist_ok=True)
 
 datasets = get_dcase2023(train_split)
 train_data = datasets['train']
@@ -186,6 +221,8 @@ def eval_score(gt_list, scores):
     idx = np.argmax(f1_scores)
     normal_scores = scores[gt_list == 0]
     anomaly_scores = scores[gt_list != 0]
+    score_gap = np.mean(anomaly_scores) - np.mean(normal_scores)
+    pooled_std = np.sqrt((np.var(anomaly_scores) + np.var(normal_scores)) / 2) + np.finfo(float).eps
     return {
         'auc': img_roc_auc,
         'pauc': pauc,
@@ -195,7 +232,8 @@ def eval_score(gt_list, scores):
         'recall_at_10_fpr': np.max(tpr[fpr <= 0.10]) if np.any(fpr <= 0.10) else 0.0,
         'fpr_at_90_recall': np.min(fpr[tpr >= 0.90]) if np.any(tpr >= 0.90) else 1.0,
         'fpr_at_95_recall': np.min(fpr[tpr >= 0.95]) if np.any(tpr >= 0.95) else 1.0,
-        'score_gap': np.mean(anomaly_scores) - np.mean(normal_scores),
+        'score_gap': score_gap,
+        'standardized_gap': score_gap / pooled_std,
     }
 
 
@@ -269,6 +307,15 @@ def knn_scores_full_bank(memory_bank, samples):
     return torch.mean(topk_value, 1).cpu().detach().numpy()
 
 
+def knn_scores_numpy(memory_bank, samples):
+    dist_matrix = calc_dist_matrix(
+        torch.as_tensor(samples, dtype=torch.float32),
+        torch.as_tensor(memory_bank, dtype=torch.float32),
+    )
+    topk_value, _ = torch.topk(dist_matrix, k=1, dim=1, largest=False)
+    return topk_value[:, 0].cpu().detach().numpy()
+
+
 def fit_mahalanobis_pca(X_fit, pca_dim):
     scaler = StandardScaler()
     X_fit_scaled = scaler.fit_transform(X_fit)
@@ -306,11 +353,11 @@ def threshold_metrics(gt_list, scores, threshold):
     return fpr, recall, precision, f1
 
 
-def ranking_row(variant, gt_list, scores):
+def ranking_row(variant, gt_list, scores, include_standardized_gap=False):
     metrics = eval_score(gt_list, scores)
     if metrics['auc'] < 0.5:
         print("WARNING: AUC below 0.5. Check score direction or model failure.")
-    return {
+    row = {
         'variant': variant,
         'AUC': metrics['auc'],
         'pAUC': metrics['pauc'],
@@ -321,6 +368,9 @@ def ranking_row(variant, gt_list, scores):
         'FPR@95%Recall': metrics['fpr_at_95_recall'],
         'score_gap': metrics['score_gap'],
     }
+    if include_standardized_gap:
+        row['standardized_gap'] = metrics['standardized_gap']
+    return row
 
 
 def linear_probe_oof_scores(X, y):
@@ -340,6 +390,57 @@ def linear_probe_oof_scores(X, y):
         clf.fit(X_train, y[train_idx])
         scores[valid_idx] = clf.predict_proba(X_valid)[:, 1]
     return scores
+
+
+def generate_boundary_pseudo_pca(fit_pca, lo, hi, sigma, rng):
+    kept_batches = []
+    total_generated = 0
+    total_kept = 0
+    n_fit = len(fit_pca)
+    max_generated = 100 * n_fit
+    while total_kept < n_fit and total_generated < max_generated:
+        candidates = fit_pca + sigma * rng.normal(size=fit_pca.shape)
+        total_generated += len(candidates)
+        candidate_dist = knn_scores_numpy(fit_pca, candidates)
+        keep_mask = (candidate_dist >= lo) & (candidate_dist <= hi)
+        kept = candidates[keep_mask]
+        if len(kept) > 0:
+            kept_batches.append(kept)
+            total_kept += len(kept)
+        if total_kept >= n_fit:
+            break
+    if len(kept_batches) == 0:
+        return np.empty((0, fit_pca.shape[1]), dtype=fit_pca.dtype), total_generated, total_kept
+    kept_candidates = np.concatenate(kept_batches, axis=0)
+    return kept_candidates[:n_fit], total_generated, total_kept
+
+
+def generate_radius_boundary_pseudo_pca(fit_pca, lo, hi, rng):
+    kept_batches = []
+    candidate_dist_batches = []
+    total_generated = 0
+    total_kept = 0
+    n_fit = len(fit_pca)
+    max_generated = 100 * n_fit
+    while total_kept < n_fit and total_generated < max_generated:
+        direction = rng.normal(size=fit_pca.shape)
+        direction_norm = np.linalg.norm(direction, axis=1, keepdims=True) + 1e-12
+        direction = direction / direction_norm
+        radius = rng.uniform(lo, hi, size=(n_fit, 1))
+        candidates = fit_pca + radius * direction
+        total_generated += len(candidates)
+        candidate_dist = knn_scores_numpy(fit_pca, candidates)
+        candidate_dist_batches.append(candidate_dist)
+        keep_mask = (candidate_dist >= lo) & (candidate_dist <= hi)
+        kept = candidates[keep_mask]
+        if len(kept) > 0:
+            kept_batches.append(kept)
+            total_kept += len(kept)
+    all_candidate_dist = np.concatenate(candidate_dist_batches) if len(candidate_dist_batches) > 0 else np.array([])
+    if len(kept_batches) == 0:
+        return np.empty((0, fit_pca.shape[1]), dtype=fit_pca.dtype), total_generated, total_kept, all_candidate_dist
+    kept_candidates = np.concatenate(kept_batches, axis=0)
+    return kept_candidates[:n_fit], total_generated, total_kept, all_candidate_dist
 
 
 device = "cuda"
@@ -416,9 +517,10 @@ for class_name in machine_names:
     # save the embeddings if None
     save_path = args.save_path + f'_{model_name}'
     save_dir_path = f"temp_{dataset_name}_{train_split}"
-    os.makedirs(os.path.join(save_path, save_dir_path), exist_ok=True)
     train_feature_filepath = os.path.join(save_path, save_dir_path, f'train_{pooling_feature}_%s.pkl' % class_name)
     if not os.path.exists(train_feature_filepath):
+        if not (args.pseudo_anomaly_comparison or args.boundary_pseudo_comparison or args.radius_boundary_pseudo_comparison):
+            os.makedirs(os.path.join(save_path, save_dir_path), exist_ok=True)
         for batch in tqdm(train_dataloader, '| feature extraction | train | %s |' % class_name):
             x = batch['input']
             x = x.to(device)
@@ -443,9 +545,10 @@ for class_name in machine_names:
         train_feature_layers = torch.cat(train_feature_layers, 1).flatten(2)
         print(f"train_all_lasts.size(): {train_feature_layers.size()}")
         # save extracted feature
-        print(f'save train set feature to: {train_feature_filepath}')
-        with open(train_feature_filepath, 'wb') as f:
-            pickle.dump(train_feature_layers, f)
+        if not (args.pseudo_anomaly_comparison or args.boundary_pseudo_comparison or args.radius_boundary_pseudo_comparison):
+            print(f'save train set feature to: {train_feature_filepath}')
+            with open(train_feature_filepath, 'wb') as f:
+                pickle.dump(train_feature_layers, f)
     else:
         print('load train set feature from: %s' % train_feature_filepath)
         with open(train_feature_filepath, 'rb') as f:
@@ -456,11 +559,12 @@ for class_name in machine_names:
         gt_list_local = []
         test_feature_layers_local = []
         save_dir_path = f"temp_{dataset_name}_{eval_split}"
-        os.makedirs(os.path.join(save_path, save_dir_path), exist_ok=True)
         test_cache_key = 'temporal_frame_level' if use_frame_level else pooling_feature
         test_feature_filepath = os.path.join(save_path, save_dir_path, f'{eval_split}_{test_cache_key}_%s.pkl' % class_name)
 
         if not os.path.exists(test_feature_filepath):
+            if not (args.pseudo_anomaly_comparison or args.boundary_pseudo_comparison or args.radius_boundary_pseudo_comparison):
+                os.makedirs(os.path.join(save_path, save_dir_path), exist_ok=True)
             # extract test set features
             for batch in tqdm(test_dataloader, '| feature extraction | test | %s |' % class_name):
                 x = batch['input']
@@ -493,9 +597,10 @@ for class_name in machine_names:
                 test_feature_layers_local = test_feature_layers_local.flatten(2)
             print(f"test_all_lasts.size(): {test_feature_layers_local.size()}")
             # save extracted feature
-            print(f'save test set feature to: {test_feature_filepath}')
-            with open(test_feature_filepath, 'wb') as f:
-                pickle.dump(test_feature_layers_local, f)
+            if not (args.pseudo_anomaly_comparison or args.boundary_pseudo_comparison or args.radius_boundary_pseudo_comparison):
+                print(f'save test set feature to: {test_feature_filepath}')
+                with open(test_feature_filepath, 'wb') as f:
+                    pickle.dump(test_feature_layers_local, f)
         else:
             print('load test set feature from: %s' % test_feature_filepath)
             with open(test_feature_filepath, 'rb') as f:
@@ -655,6 +760,462 @@ for class_name in machine_names:
         print(audit_df.to_string(index=False))
         print(f"Save representation audit to {audit_path}")
         print(f"Save log to {save_dir}")
+        raise SystemExit
+
+    if args.pseudo_anomaly_comparison:
+        layer_idx = 4
+        X_train = train_feature_layers[layer_idx].numpy()
+        X_test = test_features_by_kind['clip_level'][layer_idx].numpy()
+        y_test = np.asarray(gt_list).astype(int)
+        train_indices = np.arange(X_train.shape[0])
+        train_domains = np.asarray(getattr(train_dataset, 'source_list', []))
+        stratify = train_domains if len(train_domains) == len(train_indices) else None
+        fit_idx, cal_idx = train_test_split(
+            train_indices,
+            test_size=0.2,
+            random_state=0,
+            stratify=stratify,
+        )
+        fit_normals = X_train[fit_idx]
+        calibration_normals = X_train[cal_idx]
+
+        print(f'number of fit normal clips: {len(fit_normals)}')
+        print(f'number of calibration normal clips: {len(calibration_normals)}')
+        print(f'number of test normal clips: {np.sum(y_test == 0)}')
+        print(f'number of test anomaly clips: {np.sum(y_test != 0)}')
+
+        rng = np.random.default_rng(0)
+        feature_std = fit_normals.std(axis=0) + 1e-6
+        gauss_noise = rng.normal(size=fit_normals.shape)
+        pair_idx = rng.integers(0, len(fit_normals), size=len(fit_normals))
+        self_pair = pair_idx == np.arange(len(fit_normals))
+        pair_idx[self_pair] = (pair_idx[self_pair] + 1) % len(fit_normals)
+
+        ranking_rows = []
+        threshold_rows = []
+
+        def add_variant_results(variant, cal_scores, test_scores):
+            row = ranking_row(variant, gt_list, test_scores, include_standardized_gap=True)
+            ranking_rows.append(row)
+            print(f'{variant} mean normal score: {np.mean(test_scores[y_test == 0])}')
+            print(f'{variant} mean anomaly score: {np.mean(test_scores[y_test != 0])}')
+            print(f'{variant} AUC: {row["AUC"]}')
+            for alpha_value in [0.01, 0.05, 0.10]:
+                threshold = np.quantile(cal_scores, 1 - alpha_value)
+                test_fpr, test_recall, test_precision, test_f1 = threshold_metrics(gt_list, test_scores, threshold)
+                threshold_rows.append({
+                    'variant': variant,
+                    'alpha': alpha_value,
+                    'threshold': threshold,
+                    'test_FPR': test_fpr,
+                    'test_recall': test_recall,
+                    'test_precision': test_precision,
+                    'test_F1': test_f1,
+                })
+
+        variant = 'knn_layer5_split'
+        cal_scores = knn_scores_full_bank(fit_normals, calibration_normals)
+        test_scores = knn_scores_full_bank(fit_normals, X_test)
+        add_variant_results(variant, cal_scores, test_scores)
+
+        for sigma in [0.25, 0.5, 1.0]:
+            variant = f'pseudo_gauss_{sigma}'
+            pseudo_anomalies = fit_normals + sigma * feature_std * gauss_noise
+            X_cls = np.concatenate([fit_normals, pseudo_anomalies], axis=0)
+            y_cls = np.concatenate([
+                np.zeros(len(fit_normals), dtype=int),
+                np.ones(len(pseudo_anomalies), dtype=int),
+            ])
+            clf = Pipeline([
+                ("scaler", StandardScaler()),
+                ("clf", LogisticRegression(
+                    max_iter=5000,
+                    class_weight="balanced",
+                    solver="liblinear",
+                    random_state=0,
+                )),
+            ])
+            clf.fit(X_cls, y_cls)
+            cal_scores = clf.predict_proba(calibration_normals)[:, 1]
+            test_scores = clf.predict_proba(X_test)[:, 1]
+            add_variant_results(variant, cal_scores, test_scores)
+
+        for gamma in [0.25, 0.5, 1.0]:
+            variant = f'pseudo_extrap_{gamma}'
+            pseudo_anomalies = fit_normals + gamma * (fit_normals - fit_normals[pair_idx])
+            X_cls = np.concatenate([fit_normals, pseudo_anomalies], axis=0)
+            y_cls = np.concatenate([
+                np.zeros(len(fit_normals), dtype=int),
+                np.ones(len(pseudo_anomalies), dtype=int),
+            ])
+            clf = Pipeline([
+                ("scaler", StandardScaler()),
+                ("clf", LogisticRegression(
+                    max_iter=5000,
+                    class_weight="balanced",
+                    solver="liblinear",
+                    random_state=0,
+                )),
+            ])
+            clf.fit(X_cls, y_cls)
+            cal_scores = clf.predict_proba(calibration_normals)[:, 1]
+            test_scores = clf.predict_proba(X_test)[:, 1]
+            add_variant_results(variant, cal_scores, test_scores)
+
+        variant = 'linear_probe_upper_bound'
+        test_scores = linear_probe_oof_scores(X_test, y_test)
+        upper_bound_clf = Pipeline([
+            ("scaler", StandardScaler()),
+            ("clf", LogisticRegression(
+                max_iter=5000,
+                class_weight="balanced",
+                solver="liblinear",
+                random_state=0,
+            )),
+        ])
+        upper_bound_clf.fit(X_test, y_test)
+        cal_scores = upper_bound_clf.predict_proba(calibration_normals)[:, 1]
+        add_variant_results(variant, cal_scores, test_scores)
+
+        os.makedirs('results', exist_ok=True)
+        ranking_df = pd.DataFrame(ranking_rows)
+        ranking_df = ranking_df[
+            [
+                'variant',
+                'AUC',
+                'pAUC',
+                'Recall@1%FPR',
+                'Recall@5%FPR',
+                'Recall@10%FPR',
+                'FPR@90%Recall',
+                'FPR@95%Recall',
+                'score_gap',
+                'standardized_gap',
+            ]
+        ]
+        thresholds_df = pd.DataFrame(threshold_rows)
+        thresholds_df = thresholds_df[
+            [
+                'variant',
+                'alpha',
+                'threshold',
+                'test_FPR',
+                'test_recall',
+                'test_precision',
+                'test_F1',
+            ]
+        ]
+        ranking_path = 'results/pseudo_anomaly_grinder_layer5_ranking.csv'
+        thresholds_path = 'results/pseudo_anomaly_grinder_layer5_thresholds.csv'
+        ranking_df.to_csv(ranking_path, index=False)
+        thresholds_df.to_csv(thresholds_path, index=False)
+        print('\nPseudo-anomaly ranking metrics: grinder layer 5')
+        print(ranking_df.to_string(index=False))
+        print('\nPseudo-anomaly threshold metrics: grinder layer 5')
+        print(thresholds_df.to_string(index=False))
+        print(f"Save pseudo-anomaly ranking to {ranking_path}")
+        print(f"Save pseudo-anomaly thresholds to {thresholds_path}")
+        raise SystemExit
+
+    if args.boundary_pseudo_comparison:
+        layer_idx = 4
+        X_train = train_feature_layers[layer_idx].numpy()
+        X_test = test_features_by_kind['clip_level'][layer_idx].numpy()
+        y_test = np.asarray(gt_list).astype(int)
+        train_indices = np.arange(X_train.shape[0])
+        train_domains = np.asarray(getattr(train_dataset, 'source_list', []))
+        stratify = train_domains if len(train_domains) == len(train_indices) else None
+        fit_idx, cal_idx = train_test_split(
+            train_indices,
+            test_size=0.2,
+            random_state=0,
+            stratify=stratify,
+        )
+        fit_normals = X_train[fit_idx]
+        calibration_normals = X_train[cal_idx]
+
+        print(f'number of fit normal clips: {len(fit_normals)}')
+        print(f'number of calibration normal clips: {len(calibration_normals)}')
+        print(f'number of test normal clips: {np.sum(y_test == 0)}')
+        print(f'number of test anomaly clips: {np.sum(y_test != 0)}')
+
+        rng = np.random.default_rng(0)
+        ranking_rows = []
+        threshold_rows = []
+
+        def add_boundary_variant_results(variant, cal_scores, test_scores, include_thresholds=True):
+            row = ranking_row(variant, gt_list, test_scores, include_standardized_gap=True)
+            ranking_rows.append(row)
+            print(f'{variant} mean normal score: {np.mean(test_scores[y_test == 0])}')
+            print(f'{variant} mean anomaly score: {np.mean(test_scores[y_test != 0])}')
+            print(f'{variant} AUC: {row["AUC"]}')
+            if include_thresholds:
+                for alpha_value in [0.01, 0.05, 0.10]:
+                    threshold = np.quantile(cal_scores, 1 - alpha_value)
+                    test_fpr, test_recall, test_precision, test_f1 = threshold_metrics(gt_list, test_scores, threshold)
+                    threshold_rows.append({
+                        'variant': variant,
+                        'alpha': alpha_value,
+                        'threshold': threshold,
+                        'test_FPR': test_fpr,
+                        'test_recall': test_recall,
+                        'test_precision': test_precision,
+                        'test_F1': test_f1,
+                    })
+
+        variant = 'knn_layer5_split'
+        cal_scores = knn_scores_full_bank(fit_normals, calibration_normals)
+        test_scores = knn_scores_full_bank(fit_normals, X_test)
+        add_boundary_variant_results(variant, cal_scores, test_scores)
+
+        for pca_dim in [128, 256]:
+            pre = Pipeline([
+                ("scaler1", StandardScaler()),
+                ("pca", PCA(n_components=pca_dim, random_state=0)),
+                ("scaler2", StandardScaler()),
+            ])
+            fit_pca = pre.fit_transform(fit_normals)
+            calibration_pca = pre.transform(calibration_normals)
+            test_pca = pre.transform(X_test)
+            explained_variance = np.sum(pre.named_steps["pca"].explained_variance_ratio_)
+            cal_knn_dist = knn_scores_numpy(fit_pca, calibration_pca)
+            lo = np.quantile(cal_knn_dist, 0.90)
+            hi = np.quantile(cal_knn_dist, 0.99)
+
+            for sigma in [0.05, 0.10, 0.20]:
+                variant = f'boundary_pseudo_pca{pca_dim}_sigma{sigma:.2f}'
+                pseudo, generated, kept = generate_boundary_pseudo_pca(fit_pca, lo, hi, sigma, rng)
+                acceptance_rate = kept / generated if generated > 0 else 0.0
+                print(f'{variant} pca_dim: {pca_dim}')
+                print(f'{variant} sigma: {sigma}')
+                print(f'{variant} PCA explained variance: {explained_variance}')
+                print(f'{variant} number of pseudo candidates generated: {generated}')
+                print(f'{variant} number of pseudo candidates kept: {kept}')
+                print(f'{variant} pseudo acceptance rate: {acceptance_rate}')
+                if len(pseudo) < len(fit_pca):
+                    print(f'WARNING: {variant} kept {len(pseudo)} pseudo candidates, fewer than {len(fit_pca)} fit normals.')
+
+                if len(pseudo) == 0:
+                    print(f'WARNING: {variant} has no pseudo candidates; using constant zero scores.')
+                    cal_scores = np.zeros(len(calibration_pca))
+                    test_scores = np.zeros(len(test_pca))
+                    add_boundary_variant_results(variant, cal_scores, test_scores)
+                    continue
+
+                X_cls = np.concatenate([fit_pca, pseudo], axis=0)
+                y_cls = np.concatenate([
+                    np.zeros(len(fit_pca), dtype=int),
+                    np.ones(len(pseudo), dtype=int),
+                ])
+                clf = LogisticRegression(
+                    max_iter=5000,
+                    class_weight="balanced",
+                    solver="liblinear",
+                    random_state=0,
+                )
+                clf.fit(X_cls, y_cls)
+                cal_scores = clf.predict_proba(calibration_pca)[:, 1]
+                test_scores = clf.predict_proba(test_pca)[:, 1]
+                add_boundary_variant_results(variant, cal_scores, test_scores)
+
+        variant = 'linear_probe_upper_bound'
+        test_scores = linear_probe_oof_scores(X_test, y_test)
+        add_boundary_variant_results(variant, None, test_scores, include_thresholds=False)
+
+        os.makedirs('results', exist_ok=True)
+        ranking_df = pd.DataFrame(ranking_rows)
+        ranking_df = ranking_df[
+            [
+                'variant',
+                'AUC',
+                'pAUC',
+                'Recall@1%FPR',
+                'Recall@5%FPR',
+                'Recall@10%FPR',
+                'FPR@90%Recall',
+                'FPR@95%Recall',
+                'score_gap',
+                'standardized_gap',
+            ]
+        ]
+        thresholds_df = pd.DataFrame(threshold_rows)
+        thresholds_df = thresholds_df[
+            [
+                'variant',
+                'alpha',
+                'threshold',
+                'test_FPR',
+                'test_recall',
+                'test_precision',
+                'test_F1',
+            ]
+        ]
+        ranking_path = 'results/boundary_pseudo_grinder_layer5_ranking.csv'
+        thresholds_path = 'results/boundary_pseudo_grinder_layer5_thresholds.csv'
+        ranking_df.to_csv(ranking_path, index=False)
+        thresholds_df.to_csv(thresholds_path, index=False)
+        print('\nBoundary pseudo-anomaly ranking metrics: grinder layer 5')
+        print(ranking_df.to_string(index=False))
+        print('\nBoundary pseudo-anomaly threshold metrics: grinder layer 5')
+        print(thresholds_df.to_string(index=False))
+        print(f"Save boundary pseudo-anomaly ranking to {ranking_path}")
+        print(f"Save boundary pseudo-anomaly thresholds to {thresholds_path}")
+        raise SystemExit
+
+    if args.radius_boundary_pseudo_comparison:
+        layer_idx = 4
+        X_train = train_feature_layers[layer_idx].numpy()
+        X_test = test_features_by_kind['clip_level'][layer_idx].numpy()
+        y_test = np.asarray(gt_list).astype(int)
+        train_indices = np.arange(X_train.shape[0])
+        train_domains = np.asarray(getattr(train_dataset, 'source_list', []))
+        stratify = train_domains if len(train_domains) == len(train_indices) else None
+        fit_idx, cal_idx = train_test_split(
+            train_indices,
+            test_size=0.2,
+            random_state=0,
+            stratify=stratify,
+        )
+        fit_normals = X_train[fit_idx]
+        calibration_normals = X_train[cal_idx]
+
+        print(f'number of fit normal clips: {len(fit_normals)}')
+        print(f'number of calibration normal clips: {len(calibration_normals)}')
+        print(f'number of test normal clips: {np.sum(y_test == 0)}')
+        print(f'number of test anomaly clips: {np.sum(y_test != 0)}')
+
+        rng = np.random.default_rng(0)
+        ranking_rows = []
+        threshold_rows = []
+
+        def add_radius_variant_results(variant, cal_scores, test_scores, include_thresholds=True):
+            row = ranking_row(variant, gt_list, test_scores, include_standardized_gap=True)
+            ranking_rows.append(row)
+            print(f'{variant} AUC: {row["AUC"]}')
+            if include_thresholds:
+                for alpha_value in [0.01, 0.05, 0.10]:
+                    threshold = np.quantile(cal_scores, 1 - alpha_value)
+                    test_fpr, test_recall, test_precision, test_f1 = threshold_metrics(gt_list, test_scores, threshold)
+                    threshold_rows.append({
+                        'variant': variant,
+                        'alpha': alpha_value,
+                        'threshold': threshold,
+                        'test_FPR': test_fpr,
+                        'test_recall': test_recall,
+                        'test_precision': test_precision,
+                        'test_F1': test_f1,
+                    })
+
+        variant = 'knn_layer5_split'
+        cal_scores = knn_scores_full_bank(fit_normals, calibration_normals)
+        test_scores = knn_scores_full_bank(fit_normals, X_test)
+        add_radius_variant_results(variant, cal_scores, test_scores)
+
+        for pca_dim in [128, 256]:
+            pre = Pipeline([
+                ("scaler1", StandardScaler()),
+                ("pca", PCA(n_components=pca_dim, random_state=0)),
+                ("scaler2", StandardScaler()),
+            ])
+            fit_pca = pre.fit_transform(fit_normals)
+            calibration_pca = pre.transform(calibration_normals)
+            test_pca = pre.transform(X_test)
+            explained_variance = np.sum(pre.named_steps["pca"].explained_variance_ratio_)
+            cal_knn_dist = knn_scores_numpy(fit_pca, calibration_pca)
+            cal_median = np.median(cal_knn_dist)
+
+            for band_low in [0.80, 0.90]:
+                lo = np.quantile(cal_knn_dist, band_low)
+                hi = np.quantile(cal_knn_dist, 0.99)
+                band_label = f'{int(band_low * 100)}_99'
+                variant = f'radius_boundary_pca{pca_dim}_band{band_label}'
+                pseudo, generated, kept, candidate_dist = generate_radius_boundary_pseudo_pca(fit_pca, lo, hi, rng)
+                acceptance_rate = kept / generated if generated > 0 else 0.0
+                print(f'{variant} pca_dim: {pca_dim}')
+                print(f'{variant} band: {band_label}')
+                print(f'{variant} PCA explained variance: {explained_variance}')
+                print(f'{variant} lo: {lo}')
+                print(f'{variant} hi: {hi}')
+                print(f'{variant} calibration kNN median: {cal_median}')
+                if len(candidate_dist) > 0:
+                    print(f'{variant} candidate distance min: {np.min(candidate_dist)}')
+                    print(f'{variant} candidate distance median: {np.median(candidate_dist)}')
+                    print(f'{variant} candidate distance max: {np.max(candidate_dist)}')
+                else:
+                    print(f'{variant} candidate distance min: nan')
+                    print(f'{variant} candidate distance median: nan')
+                    print(f'{variant} candidate distance max: nan')
+                print(f'{variant} number generated: {generated}')
+                print(f'{variant} number kept: {kept}')
+                print(f'{variant} acceptance rate: {acceptance_rate}')
+                if len(pseudo) < len(fit_pca):
+                    print(f'WARNING: {variant} kept {len(pseudo)} pseudo candidates, fewer than {len(fit_pca)} fit normals.')
+
+                if len(pseudo) == 0:
+                    print(f'WARNING: {variant} has no pseudo candidates; using constant zero scores.')
+                    cal_scores = np.zeros(len(calibration_pca))
+                    test_scores = np.zeros(len(test_pca))
+                    add_radius_variant_results(variant, cal_scores, test_scores)
+                    continue
+
+                X_cls = np.concatenate([fit_pca, pseudo], axis=0)
+                y_cls = np.concatenate([
+                    np.zeros(len(fit_pca), dtype=int),
+                    np.ones(len(pseudo), dtype=int),
+                ])
+                clf = LogisticRegression(
+                    max_iter=5000,
+                    class_weight="balanced",
+                    solver="liblinear",
+                    random_state=0,
+                )
+                clf.fit(X_cls, y_cls)
+                cal_scores = clf.predict_proba(calibration_pca)[:, 1]
+                test_scores = clf.predict_proba(test_pca)[:, 1]
+                add_radius_variant_results(variant, cal_scores, test_scores)
+
+        variant = 'linear_probe_upper_bound'
+        test_scores = linear_probe_oof_scores(X_test, y_test)
+        add_radius_variant_results(variant, None, test_scores, include_thresholds=False)
+
+        os.makedirs('results', exist_ok=True)
+        ranking_df = pd.DataFrame(ranking_rows)
+        ranking_df = ranking_df[
+            [
+                'variant',
+                'AUC',
+                'pAUC',
+                'Recall@1%FPR',
+                'Recall@5%FPR',
+                'Recall@10%FPR',
+                'FPR@90%Recall',
+                'FPR@95%Recall',
+                'score_gap',
+                'standardized_gap',
+            ]
+        ]
+        thresholds_df = pd.DataFrame(threshold_rows)
+        thresholds_df = thresholds_df[
+            [
+                'variant',
+                'alpha',
+                'threshold',
+                'test_FPR',
+                'test_recall',
+                'test_precision',
+                'test_F1',
+            ]
+        ]
+        ranking_path = 'results/radius_boundary_pseudo_grinder_layer5_ranking.csv'
+        thresholds_path = 'results/radius_boundary_pseudo_grinder_layer5_thresholds.csv'
+        ranking_df.to_csv(ranking_path, index=False)
+        thresholds_df.to_csv(thresholds_path, index=False)
+        print('\nRadius boundary pseudo-anomaly ranking metrics: grinder layer 5')
+        print(ranking_df.to_string(index=False))
+        print('\nRadius boundary pseudo-anomaly threshold metrics: grinder layer 5')
+        print(thresholds_df.to_string(index=False))
+        print(f"Save radius boundary pseudo-anomaly ranking to {ranking_path}")
+        print(f"Save radius boundary pseudo-anomaly thresholds to {thresholds_path}")
         raise SystemExit
 
     results_an = pd.DataFrame()
