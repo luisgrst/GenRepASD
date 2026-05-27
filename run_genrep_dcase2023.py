@@ -1,11 +1,25 @@
 import pickle
 import os
 import re
+import sys
+import contextlib
+import io
+
+_YAMNET_FLAGS = {'--use_yamnet', '--yamnet_dry_run', '--yamnet_refined_comparison'}
+_yamnet_early_import_error = None
+if any(flag in sys.argv for flag in _YAMNET_FLAGS):
+    try:
+        import tensorflow as _yamnet_early_tf
+        import tensorflow_hub as _yamnet_early_hub
+    except Exception as exc:
+        _yamnet_early_import_error = exc
+
 import numpy as np
 import pandas as pd
 import time
 from tqdm import tqdm
 from scipy.stats import hmean
+from scipy.signal import resample_poly
 from src.datasets.prepare_dcase2023 import get_dcase2023
 from src.datasets.audio_dataset import AudioDataset
 
@@ -56,6 +70,20 @@ parser.add_argument('--refined_memory_scoring_sweep', action="store_true", defau
 parser.add_argument('--refined_memory_pca_knn_sweep', action="store_true", default=False, help='Run grinder/layer-5 refined-memory PCA-kNN dimensionality sweep')
 parser.add_argument('--all_machines_best_refined', action="store_true", default=False, help='Run best refined-memory oracle setup across all DCASE2023 eval machines')
 parser.add_argument('--all_machines_layer_sweep_refined', action="store_true", default=False, help='Run refined-memory oracle layer sweep across all DCASE2023 eval machines')
+parser.add_argument('--use_yamnet', action="store_true", default=False, help='Use frozen YAMNet TensorFlow Hub feature backend')
+parser.add_argument('--yamnet_model_handle', type=str, default='https://tfhub.dev/google/yamnet/1', help='TensorFlow Hub handle for YAMNet')
+parser.add_argument('--yamnet_model_dir', type=str, default='../pretrained/yamnet/1', help='Local TensorFlow SavedModel directory for YAMNet')
+parser.add_argument('--yamnet_pooling', type=str, default='mean_frame', choices=['mean_frame', 'max_frame', 'p95_frame'], help='YAMNet frame embedding pooling mode')
+parser.add_argument('--yamnet_dry_run', action="store_true", default=False, help='Load YAMNet and process one grinder train/test clip')
+parser.add_argument('--yamnet_refined_comparison', action="store_true", default=False, help='Compare YAMNet refined memory against BEATs layer-4 refined reference')
+parser.add_argument('--use_efficientat', action="store_true", default=False, help='Use frozen EfficientAT PyTorch feature backend')
+parser.add_argument('--efficientat_repo_dir', type=str, default='../pretrained/efficientat/EfficientAT', help='EfficientAT repository directory')
+parser.add_argument('--efficientat_weights_dir', type=str, default='../pretrained/efficientat/weights', help='EfficientAT local checkpoint directory')
+parser.add_argument('--efficientat_model_name', type=str, default='mn40_as', help='EfficientAT model name')
+parser.add_argument('--efficientat_pooling', type=str, default='default', choices=['default', 'mean_frame', 'max_frame'], help='EfficientAT feature pooling mode')
+parser.add_argument('--efficientat_dry_run', action="store_true", default=False, help='Load EfficientAT and process one grinder train/test clip')
+parser.add_argument('--efficientat_refined_comparison', action="store_true", default=False, help='Compare EfficientAT refined memory against BEATs layer-4 and YAMNet references')
+parser.add_argument('--efficientat_scout', action="store_true", default=False, help='Scout EfficientAT repository, checkpoint, imports, preprocessing, and feature shapes')
 parser.add_argument('--random_seed', type=int, default=0, help='Random seed for deterministic ablations')
 
 args = parser.parse_args()
@@ -192,6 +220,28 @@ if args.all_machines_layer_sweep_refined:
     args.train_split = 'add'
     args.eval_split = 'test'
     args.scoring_mode = 'clip_level'
+if args.yamnet_dry_run or args.yamnet_refined_comparison:
+    args.use_yamnet = True
+if args.efficientat_dry_run or args.efficientat_refined_comparison or args.efficientat_scout:
+    args.use_efficientat = True
+if args.use_yamnet:
+    args.model_name = 'yamnet'
+    args.top_k = 1
+    args.temporal_pooling = True
+    args.spectral_pooling = False
+    args.n_mix_support = None
+    args.train_split = 'add'
+    args.eval_split = 'test'
+    args.scoring_mode = 'clip_level'
+if args.use_efficientat:
+    args.model_name = 'efficientat'
+    args.top_k = 1
+    args.temporal_pooling = True
+    args.spectral_pooling = False
+    args.n_mix_support = None
+    args.train_split = 'add'
+    args.eval_split = 'test'
+    args.scoring_mode = 'clip_level'
 
 model_name = args.model_name
 pt_model_dir = args.pretrained_model_dir
@@ -253,6 +303,16 @@ if args.all_machines_best_refined:
     scoring_condition = '_all_machines_best_refined'
 if args.all_machines_layer_sweep_refined:
     scoring_condition = '_all_machines_layer_sweep_refined'
+if args.yamnet_dry_run:
+    scoring_condition = f'_yamnet_dry_run_{args.yamnet_pooling}'
+if args.yamnet_refined_comparison:
+    scoring_condition = f'_yamnet_refined_comparison_{args.yamnet_pooling}'
+if args.efficientat_scout:
+    scoring_condition = f'_efficientat_scout_{args.efficientat_model_name}_{args.efficientat_pooling}'
+if args.efficientat_dry_run:
+    scoring_condition = f'_efficientat_dry_run_{args.efficientat_model_name}_{args.efficientat_pooling}'
+if args.efficientat_refined_comparison:
+    scoring_condition = f'_efficientat_refined_comparison_{args.efficientat_model_name}_{args.efficientat_pooling}'
 log_condition = f'DNASD_model_name{model_name}_topk{top_k}_trainsplit{train_split}_evalsplit{eval_split}_pooling{pooling_feature}_n_mix_support{n_mix_support}_alpha{alpha}{scoring_condition}'
 save_dir = f"out/{dataset_name}_test/patch_diff_{model_name}/{log_condition}/log_{time.strftime('%Y%m%d-%H%M%S')}"
 if not (args.pseudo_anomaly_comparison or args.boundary_pseudo_comparison or args.radius_boundary_pseudo_comparison):
@@ -264,10 +324,195 @@ test_data = datasets[eval_split]
 
 train_file_attrs = np.array(train_data['file_attrs'])
 train_machine_names = np.array(train_data['machine_names'])
+
+
+def find_saved_model_dir(candidate_dir):
+    if not os.path.isdir(candidate_dir):
+        return None
+    for file_name in ['saved_model.pb', 'saved_model.pbtxt']:
+        if os.path.exists(os.path.join(candidate_dir, file_name)):
+            return candidate_dir
+    for root, _, files in os.walk(candidate_dir):
+        if 'saved_model.pb' in files or 'saved_model.pbtxt' in files:
+            return root
+    return None
+
+
+def resolve_efficientat_repo_dir(candidate_dir):
+    candidate_dir = os.path.abspath(os.path.normpath(candidate_dir))
+    if os.path.exists(os.path.join(candidate_dir, 'inference.py')):
+        return candidate_dir, None
+    parent_dir = os.path.dirname(candidate_dir)
+    if os.path.exists(os.path.join(parent_dir, 'inference.py')):
+        return parent_dir, f'WARNING: EfficientAT repo not found at {candidate_dir}; using {parent_dir} instead.'
+    return candidate_dir, f'WARNING: EfficientAT repo not found at {candidate_dir}.'
+
+
+def efficientat_weight_path(weights_dir, model_name):
+    return os.path.abspath(os.path.join(weights_dir, f'{model_name}_mAP_484.pt'))
+
+
+def import_efficientat_modules(repo_dir):
+    old_cwd = os.getcwd()
+    added_path = False
+    if repo_dir not in sys.path:
+        sys.path.insert(0, repo_dir)
+        added_path = True
+    try:
+        os.chdir(repo_dir)
+        from helpers.utils import NAME_TO_WIDTH
+        from models.mn.model import get_model as get_mobilenet
+        from models.preprocess import AugmentMelSTFT
+    except Exception:
+        if added_path and repo_dir in sys.path:
+            sys.path.remove(repo_dir)
+        raise
+    finally:
+        os.chdir(old_cwd)
+    return NAME_TO_WIDTH, get_mobilenet, AugmentMelSTFT
+
+
+def efficientat_width(NAME_TO_WIDTH, model_name):
+    if callable(NAME_TO_WIDTH):
+        return NAME_TO_WIDTH(model_name)
+    return NAME_TO_WIDTH[model_name]
+
+
+def strip_checkpoint_prefixes(state):
+    prefixes = ['module.', 'model.', 'net.']
+    stripped = {}
+    for key, value in state.items():
+        new_key = key
+        changed = True
+        while changed:
+            changed = False
+            for prefix in prefixes:
+                if new_key.startswith(prefix):
+                    new_key = new_key[len(prefix):]
+                    changed = True
+        stripped[new_key] = value
+    return stripped
+
+
+def load_efficientat_model_and_mel(repo_dir, weights_dir, model_name, device):
+    NAME_TO_WIDTH, get_mobilenet, AugmentMelSTFT = import_efficientat_modules(repo_dir)
+    width_mult = efficientat_width(NAME_TO_WIDTH, model_name)
+    model_stdout = io.StringIO()
+    with contextlib.redirect_stdout(model_stdout):
+        model = get_mobilenet(
+            width_mult=width_mult,
+            pretrained_name=None,
+            strides=[2, 2, 2, 2],
+            head_type='mlp',
+        )
+    weight_path = efficientat_weight_path(weights_dir, model_name)
+    if not os.path.exists(weight_path):
+        raise FileNotFoundError(f'EfficientAT checkpoint not found: {weight_path}')
+
+    ckpt = torch.load(weight_path, map_location=device)
+    if isinstance(ckpt, dict) and 'state_dict' in ckpt:
+        state = ckpt['state_dict']
+        checkpoint_format = 'state_dict'
+    elif isinstance(ckpt, dict) and 'model' in ckpt:
+        state = ckpt['model']
+        checkpoint_format = 'model'
+    else:
+        state = ckpt
+        checkpoint_format = 'raw_state_dict'
+    state = strip_checkpoint_prefixes(state)
+    incompatible = model.load_state_dict(state, strict=False)
+    missing_keys = list(incompatible.missing_keys)
+    unexpected_keys = list(incompatible.unexpected_keys)
+    model_key_count = len(model.state_dict())
+    too_many_missing = len(missing_keys) > max(20, int(0.05 * model_key_count))
+    too_many_unexpected = len(unexpected_keys) > max(20, int(0.05 * len(state)))
+    if too_many_missing or too_many_unexpected:
+        raise RuntimeError(
+            f'EfficientAT checkpoint load mismatch is too large: '
+            f'{len(missing_keys)} missing, {len(unexpected_keys)} unexpected.'
+        )
+
+    model.to(device)
+    model.eval()
+    mel = AugmentMelSTFT(n_mels=128, sr=32000, win_length=800, hopsize=320)
+    mel.to(device)
+    mel.eval()
+    load_info = {
+        'repo_dir': repo_dir,
+        'weight_path': weight_path,
+        'width_mult': width_mult,
+        'checkpoint_format': checkpoint_format,
+        'missing_keys': missing_keys,
+        'unexpected_keys': unexpected_keys,
+        'model_forward_signature': 'preds, features = model(spec.unsqueeze(0))',
+        'model_repr_head': model_stdout.getvalue().splitlines()[:20],
+    }
+    return model, mel, load_info
         
 # ======== model ========
 print(f'model name used: {model_name}')
-if model_name.startswith("beats"):
+model = None
+yamnet_model = None
+efficientat_model = None
+efficientat_mel = None
+efficientat_load_info = {}
+efficientat_setup_error = None
+tf = None
+hub = None
+if args.use_yamnet:
+    if _yamnet_early_import_error is not None:
+        if isinstance(_yamnet_early_import_error, ImportError):
+            print('YAMNet backend requires tensorflow and tensorflow_hub. Install them or use an environment with TensorFlow.')
+        else:
+            print(f'YAMNet backend could not import TensorFlow/TensorFlow Hub: {_yamnet_early_import_error}')
+        raise SystemExit(1)
+    import tensorflow as tf
+    import tensorflow_hub as hub
+
+    local_saved_model_dir = find_saved_model_dir(args.yamnet_model_dir)
+    if local_saved_model_dir is not None:
+        yamnet_source = 'local_dir'
+        yamnet_load_path = local_saved_model_dir
+    else:
+        yamnet_source = 'tfhub_handle'
+        yamnet_load_path = args.yamnet_model_handle
+        print(f'WARNING: local YAMNet SavedModel not found in {args.yamnet_model_dir}; loading from TF Hub handle may download/cache via TF Hub.')
+
+    print(f'YAMNet model source: {yamnet_source}')
+    print(f'YAMNet load path: {yamnet_load_path}')
+    print(f'TensorFlow version: {tf.__version__}')
+    print(f'TensorFlow devices: {tf.config.list_physical_devices()}')
+    try:
+        yamnet_model = hub.load(yamnet_load_path)
+    except Exception as exc:
+        print(f'Could not load YAMNet model from {yamnet_load_path}: {exc}')
+        raise
+elif args.use_efficientat:
+    resolved_repo_dir, repo_warning = resolve_efficientat_repo_dir(args.efficientat_repo_dir)
+    if repo_warning is not None:
+        print(repo_warning)
+    efficientat_device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+    print(f'EfficientAT model name: {args.efficientat_model_name}')
+    print(f'EfficientAT repo dir requested: {args.efficientat_repo_dir}')
+    print(f'EfficientAT repo dir resolved: {resolved_repo_dir}')
+    print(f'EfficientAT weight path: {efficientat_weight_path(args.efficientat_weights_dir, args.efficientat_model_name)}')
+    print(f'EfficientAT device: {efficientat_device}')
+    try:
+        efficientat_model, efficientat_mel, efficientat_load_info = load_efficientat_model_and_mel(
+            resolved_repo_dir,
+            args.efficientat_weights_dir,
+            args.efficientat_model_name,
+            efficientat_device,
+        )
+    except Exception as exc:
+        efficientat_setup_error = str(exc)
+        print(f'EfficientAT backend setup failed: {exc}')
+        if not args.efficientat_scout:
+            raise SystemExit(1)
+    if efficientat_load_info and (efficientat_load_info['missing_keys'] or efficientat_load_info['unexpected_keys']):
+        print(f'EfficientAT checkpoint missing keys: {len(efficientat_load_info["missing_keys"])}')
+        print(f'EfficientAT checkpoint unexpected keys: {len(efficientat_load_info["unexpected_keys"])}')
+elif model_name.startswith("beats"):
     import torch
     from beats.BEATs import BEATs, BEATsConfig
     if model_name == "beats":
@@ -299,7 +544,8 @@ elif model_name == "beats_tokenizer":
     model = Tokenizers(cfg)
     model.load_state_dict(checkpoint['model'])
 
-print(sum([p.numel() for p in model.parameters() if p.requires_grad]))
+if model is not None:
+    print(sum([p.numel() for p in model.parameters() if p.requires_grad]))
 
 
 # ======== distance matrix ========
@@ -644,6 +890,225 @@ def safe_ranking_metrics(gt_list, scores):
     }
 
 
+def yamnet_cache_path(split_name, split_key, class_name, pooling):
+    root = f'{split_name}_features_yamnet_{pooling}'
+    save_dir_path = f'temp_dcase2023_{split_key}'
+    file_name = f'{split_name}_yamnet_{pooling}_{class_name}.pkl'
+    return os.path.join(root, save_dir_path, file_name)
+
+
+def load_audio_for_yamnet(file_path, target_sr=16000, audio_length=160000):
+    import librosa
+    import soundfile as sf
+
+    waveform, sample_rate = sf.read(file_path, always_2d=False)
+    if waveform.ndim == 2:
+        waveform = waveform.mean(axis=1)
+    waveform = waveform.astype(np.float32)
+    if sample_rate != target_sr:
+        waveform = librosa.resample(waveform, orig_sr=sample_rate, target_sr=target_sr)
+        waveform = waveform.astype(np.float32)
+    if audio_length is not None:
+        if waveform.shape[0] < audio_length:
+            waveform = np.pad(waveform, (0, audio_length - waveform.shape[0]), mode='constant')
+        else:
+            waveform = waveform[:audio_length]
+    waveform = np.clip(waveform, -1.0, 1.0).astype(np.float32)
+    return waveform
+
+
+def pool_yamnet_embeddings(frame_embeddings, pooling):
+    if pooling == 'mean_frame':
+        return np.mean(frame_embeddings, axis=0)
+    if pooling == 'max_frame':
+        return np.max(frame_embeddings, axis=0)
+    if pooling == 'p95_frame':
+        return np.percentile(frame_embeddings, 95, axis=0)
+    raise ValueError(f'Unsupported YAMNet pooling mode: {pooling}')
+
+
+def extract_yamnet_file(yamnet_model, file_path, pooling, audio_length=160000, return_debug=False):
+    waveform = load_audio_for_yamnet(file_path, audio_length=audio_length)
+    waveform_tensor = tf.convert_to_tensor(waveform, dtype=tf.float32)
+    scores, embeddings, spectrogram = yamnet_model(waveform_tensor)
+    scores_np = scores.numpy()
+    embeddings_np = embeddings.numpy()
+    spectrogram_np = spectrogram.numpy()
+    pooled = pool_yamnet_embeddings(embeddings_np, pooling).astype(np.float32)
+    if not np.all(np.isfinite(pooled)):
+        print(f'WARNING: YAMNet embedding contains NaN/inf for {file_path}')
+    if pooled.shape[0] != 1024:
+        print(f'WARNING: expected YAMNet embedding dimension 1024, got {pooled.shape[0]} for {file_path}')
+    if return_debug:
+        return pooled, {
+            'waveform_shape': waveform.shape,
+            'waveform_min': float(np.min(waveform)),
+            'waveform_max': float(np.max(waveform)),
+            'scores_shape': scores_np.shape,
+            'frame_embeddings_shape': embeddings_np.shape,
+            'pooled_embedding_shape': pooled.shape,
+            'spectrogram_shape': spectrogram_np.shape,
+            'embedding_dtype': str(pooled.dtype),
+        }
+    return pooled
+
+
+def load_or_extract_yamnet_features(yamnet_model, dataset, split_name, split_key, class_name, pooling, audio_length=160000):
+    cache_path = yamnet_cache_path(split_name, split_key, class_name, pooling)
+    if os.path.exists(cache_path):
+        print(f'load YAMNet {split_name} features from: {cache_path}')
+        with open(cache_path, 'rb') as f:
+            payload = pickle.load(f)
+        embeddings = np.asarray(payload['embeddings'], dtype=np.float32)
+        print(f'YAMNet {split_name} embeddings shape: {embeddings.shape}')
+        return payload
+
+    os.makedirs(os.path.dirname(cache_path), exist_ok=True)
+    embeddings = []
+    for file_path in tqdm(dataset.file_list, f'| YAMNet feature extraction | {split_name} | {class_name} |'):
+        embeddings.append(extract_yamnet_file(yamnet_model, file_path, pooling, audio_length=audio_length))
+    embeddings = np.stack(embeddings).astype(np.float32)
+    payload = {
+        'embeddings': embeddings,
+        'file_paths': list(dataset.file_list),
+        'labels': list(dataset.label_list),
+        'domains': list(getattr(dataset, 'source_list', [pd.NA] * len(dataset.file_list))),
+        'section_ids': [section_id_from_file(file_path) for file_path in dataset.file_list],
+        'machine': class_name,
+        'pooling': pooling,
+        'backend': 'yamnet',
+    }
+    print(f'save YAMNet {split_name} features to: {cache_path}')
+    with open(cache_path, 'wb') as f:
+        pickle.dump(payload, f)
+    print(f'YAMNet {split_name} embeddings shape: {embeddings.shape}')
+    return payload
+
+
+def add_yamnet_mixed_target_features(source_bank_current, target_original_current, mix_k):
+    if mix_k == 0:
+        return target_original_current, 0
+    dist_matrix = calc_dist_matrix(
+        torch.as_tensor(target_original_current, dtype=torch.float32),
+        torch.as_tensor(source_bank_current, dtype=torch.float32),
+    )
+    _, neighbor_idx = torch.topk(dist_matrix, k=mix_k, dim=1, largest=False)
+    neighbor_idx = neighbor_idx.cpu().detach().numpy()
+    mixed_batches = []
+    for target_id, source_ids in enumerate(neighbor_idx):
+        nearest_sources = source_bank_current[source_ids]
+        mixed_batches.append(0.9 * target_original_current[target_id] + 0.1 * nearest_sources)
+    mixed_features = np.concatenate(mixed_batches, axis=0)
+    return np.concatenate([target_original_current, mixed_features], axis=0), len(mixed_features)
+
+
+def efficientat_cache_path(split_name, split_key, class_name, model_name, pooling):
+    root = f'{split_name}_features_efficientat_{model_name}_{pooling}'
+    save_dir_path = f'temp_dcase2023_{split_key}'
+    file_name = f'{split_name}_efficientat_{model_name}_{pooling}_{class_name}.pkl'
+    return os.path.join(root, save_dir_path, file_name)
+
+
+def load_audio_for_efficientat(file_path, target_sr=32000, audio_length=320000):
+    import soundfile as sf
+
+    waveform, sample_rate = sf.read(file_path, always_2d=False)
+    if waveform.ndim == 2:
+        waveform = waveform.mean(axis=1)
+    waveform = waveform.astype(np.float32)
+    if sample_rate != target_sr:
+        gcd = np.gcd(sample_rate, target_sr)
+        waveform = resample_poly(waveform, target_sr // gcd, sample_rate // gcd)
+        waveform = waveform.astype(np.float32)
+    if audio_length is not None:
+        if waveform.shape[0] < audio_length:
+            waveform = np.pad(waveform, (0, audio_length - waveform.shape[0]), mode='constant')
+        else:
+            waveform = waveform[:audio_length]
+    waveform = np.clip(waveform, -1.0, 1.0).astype(np.float32)
+    return waveform
+
+
+def pool_efficientat_features(features, pooling):
+    features = features.detach().float().cpu()
+    if features.dim() == 1:
+        return features.numpy().astype(np.float32)
+    if features.dim() == 2:
+        if features.shape[0] == 1:
+            return features[0].numpy().astype(np.float32)
+        return features.mean(dim=0).numpy().astype(np.float32)
+    if features.dim() == 3:
+        features = features[0]
+        time_dim = 1 if features.shape[0] > features.shape[1] else 0
+        if pooling in ['default', 'mean_frame']:
+            return features.mean(dim=time_dim).numpy().astype(np.float32)
+        if pooling == 'max_frame':
+            return features.max(dim=time_dim).values.numpy().astype(np.float32)
+    raise ValueError(f'Unsupported EfficientAT raw feature shape {tuple(features.shape)} for pooling={pooling}')
+
+
+def extract_efficientat_file(model, mel, file_path, pooling, device, return_debug=False):
+    waveform = load_audio_for_efficientat(file_path)
+    waveform_tensor = torch.from_numpy(waveform[None, :]).to(device)
+    with torch.no_grad():
+        spec = mel(waveform_tensor)
+        preds, features = model(spec.unsqueeze(0))
+    pooled = pool_efficientat_features(features, pooling)
+    if not np.all(np.isfinite(pooled)):
+        print(f'WARNING: EfficientAT embedding contains NaN/inf for {file_path}')
+    if pooled.shape[0] < 128 or pooled.shape[0] > 20000:
+        print(f'WARNING: EfficientAT embedding dim is unexpected ({pooled.shape[0]}) for {file_path}')
+    if return_debug:
+        return pooled, {
+            'waveform_shape': waveform.shape,
+            'waveform_min': float(np.min(waveform)),
+            'waveform_max': float(np.max(waveform)),
+            'spec_shape': tuple(spec.shape),
+            'preds_shape': tuple(preds.shape),
+            'raw_features_shape': tuple(features.shape),
+            'pooled_embedding_shape': pooled.shape,
+            'embedding_dtype': str(pooled.dtype),
+        }
+    return pooled
+
+
+def load_or_extract_efficientat_features(model, mel, dataset, split_name, split_key, class_name, model_name, pooling, device):
+    cache_path = efficientat_cache_path(split_name, split_key, class_name, model_name, pooling)
+    if os.path.exists(cache_path):
+        print(f'load EfficientAT {split_name} features from: {cache_path}')
+        with open(cache_path, 'rb') as f:
+            payload = pickle.load(f)
+        embeddings = np.asarray(payload['embeddings'], dtype=np.float32)
+        print(f'EfficientAT {split_name} embeddings shape: {embeddings.shape}')
+        return payload
+
+    os.makedirs(os.path.dirname(cache_path), exist_ok=True)
+    embeddings = []
+    for file_path in tqdm(dataset.file_list, f'| EfficientAT feature extraction | {split_name} | {class_name} |'):
+        embeddings.append(extract_efficientat_file(model, mel, file_path, pooling, device))
+    embeddings = np.stack(embeddings).astype(np.float32)
+    payload = {
+        'embeddings': embeddings,
+        'file_paths': list(dataset.file_list),
+        'labels': list(dataset.label_list),
+        'domains': list(getattr(dataset, 'source_list', [pd.NA] * len(dataset.file_list))),
+        'section_ids': [section_id_from_file(file_path) for file_path in dataset.file_list],
+        'machine': class_name,
+        'backend': 'efficientat',
+        'model_name': model_name,
+        'pooling': pooling,
+    }
+    print(f'save EfficientAT {split_name} features to: {cache_path}')
+    with open(cache_path, 'wb') as f:
+        pickle.dump(payload, f)
+    print(f'EfficientAT {split_name} embeddings shape: {embeddings.shape}')
+    return payload
+
+
+def add_efficientat_mixed_target_features(source_bank_current, target_original_current, mix_k):
+    return add_yamnet_mixed_target_features(source_bank_current, target_original_current, mix_k)
+
+
 def linear_probe_oof_scores(X, y):
     y = np.asarray(y).astype(int)
     scores = np.zeros(len(y), dtype=np.float64)
@@ -714,9 +1179,10 @@ def generate_radius_boundary_pseudo_pca(fit_pca, lo, hi, rng):
     return kept_candidates[:n_fit], total_generated, total_kept, all_candidate_dist
 
 
-device = "cuda"
-model.to(device)
-model.eval()
+device = "cpu" if args.use_yamnet else ("cuda" if torch.cuda.is_available() else "cpu")
+if model is not None:
+    model.to(device)
+    model.eval()
 
 df_log = pd.DataFrame()
 df_log_wo_norm = pd.DataFrame()
@@ -725,6 +1191,10 @@ all_machines_best_rows = []
 all_machines_hard_rows = []
 all_machines_layer_rows = []
 all_machines_layer_hard_rows = []
+yamnet_comparison_rows = []
+yamnet_hard_rows = []
+efficientat_comparison_rows = []
+efficientat_hard_rows = []
 
 if args.frame_level_comparison:
     score_variants = [
@@ -752,6 +1222,190 @@ if args.machine_filter is not None:
     if len(machine_names) == 0:
         raise ValueError(f'Machine filter did not match any machine: {args.machine_filter}')
 print(f'machine names: {machine_names}')
+
+if args.efficientat_scout:
+    os.makedirs('results', exist_ok=True)
+    requested_repo = os.path.normpath(args.efficientat_repo_dir)
+    resolved_repo, repo_warning = resolve_efficientat_repo_dir(args.efficientat_repo_dir)
+    weight_path = efficientat_weight_path(args.efficientat_weights_dir, args.efficientat_model_name)
+    report_lines = [
+        '# EfficientAT Backend Scout',
+        '',
+        f'- Requested repo dir: `{requested_repo}`',
+        f'- Resolved repo dir: `{resolved_repo}`',
+        f'- EfficientAT repo exists: `{os.path.exists(os.path.join(resolved_repo, "inference.py"))}`',
+        f'- Requested checkpoint: `{weight_path}`',
+        f'- Checkpoint exists: `{os.path.exists(weight_path)}`',
+        f'- Import status: `{"failed" if efficientat_setup_error else "ok"}`',
+        f'- Setup problem: `{efficientat_setup_error}`' if efficientat_setup_error else '- Setup problem: `none`',
+        f'- Repo warning: `{repo_warning}`' if repo_warning else '- Repo warning: `none`',
+        '',
+        '## Model And Checkpoint Loading',
+        '',
+        '- Loader pattern: `get_mobilenet(width_mult=NAME_TO_WIDTH(model_name), pretrained_name=None, strides=[2, 2, 2, 2], head_type="mlp")`',
+        f'- Model name: `{args.efficientat_model_name}`',
+        f'- Width multiplier: `{efficientat_load_info.get("width_mult", pd.NA)}`',
+        f'- Checkpoint format: `{efficientat_load_info.get("checkpoint_format", pd.NA)}`',
+        f'- Missing checkpoint keys: `{len(efficientat_load_info.get("missing_keys", []))}`',
+        f'- Unexpected checkpoint keys: `{len(efficientat_load_info.get("unexpected_keys", []))}`',
+        '',
+        '## Audio Preprocessing',
+        '',
+        '- EfficientAT `inference.py` loads mono audio at 32000 Hz.',
+        '- Mel frontend: `AugmentMelSTFT(n_mels=128, sr=32000, win_length=800, hopsize=320)`.',
+        '- DCASE clips are resampled to 32000 Hz and pad/trimmed to 320000 samples.',
+        '- Forward call: `spec = mel(waveform); preds, features = model(spec.unsqueeze(0))`.',
+        '',
+        '## Feature Shapes',
+        '',
+    ]
+    if efficientat_setup_error is None:
+        dry_machine = 'grinder'
+        train_machine_mask = np.asarray(train_data['machine_names']) == dry_machine
+        if not np.any(train_machine_mask):
+            report_lines.append('- Shape probe: `skipped, grinder train clip not found`')
+        else:
+            train_file = np.asarray(train_data['file_list'])[train_machine_mask][0]
+            pooled, debug = extract_efficientat_file(
+                efficientat_model,
+                efficientat_mel,
+                train_file,
+                args.efficientat_pooling,
+                efficientat_device,
+                return_debug=True,
+            )
+            report_lines.extend([
+                f'- Shape probe file: `{train_file}`',
+                f'- Waveform shape: `{debug["waveform_shape"]}`',
+                f'- Mel/spec shape: `{debug["spec_shape"]}`',
+                f'- Raw preds shape: `{debug["preds_shape"]}`',
+                f'- Raw features shape: `{debug["raw_features_shape"]}`',
+                f'- Final embedding shape: `{debug["pooled_embedding_shape"]}`',
+                f'- Final embedding dim: `{pooled.shape[0]}`',
+                f'- Final embedding dtype: `{debug["embedding_dtype"]}`',
+            ])
+    else:
+        report_lines.append('- Shape probe: `skipped because EfficientAT setup failed`')
+    report_lines.extend([
+        '',
+        '## Cache Paths',
+        '',
+        f'- Train cache: `{efficientat_cache_path("train", train_split, "grinder", args.efficientat_model_name, args.efficientat_pooling)}`',
+        f'- Test cache: `{efficientat_cache_path("test", eval_split, "grinder", args.efficientat_model_name, args.efficientat_pooling)}`',
+        '',
+        '## Dependency Notes',
+        '',
+        '- The script temporarily prepends the EfficientAT repo to `sys.path` and imports `helpers.utils`, `models.mn.model`, and `models.preprocess`.',
+        '- No packages are installed by this script.',
+    ])
+    scout_path = 'results/efficientat_backend_scout.md'
+    with open(scout_path, 'w', encoding='utf-8') as f:
+        f.write('\n'.join(report_lines) + '\n')
+    print(f'Save EfficientAT backend scout to {scout_path}')
+    if efficientat_setup_error is not None:
+        raise SystemExit(1)
+    raise SystemExit
+
+if args.yamnet_dry_run:
+    dry_machine = 'grinder'
+    train_machine_mask = np.asarray(train_data['machine_names']) == dry_machine
+    test_machine_mask = np.asarray(test_data['machine_names']) == dry_machine
+    if not np.any(train_machine_mask) or not np.any(test_machine_mask):
+        raise ValueError('YAMNet dry run requires grinder train and test clips.')
+    train_file = np.asarray(train_data['file_list'])[train_machine_mask][0]
+    test_file = np.asarray(test_data['file_list'])[test_machine_mask][0]
+    for split_name, split_key, file_path in [
+        ('train', train_split, train_file),
+        ('test', eval_split, test_file),
+    ]:
+        pooled, debug = extract_yamnet_file(
+            yamnet_model,
+            file_path,
+            args.yamnet_pooling,
+            audio_length=audio_length,
+            return_debug=True,
+        )
+        print(f'\nYAMNet dry run {split_name}: {file_path}')
+        print(f'waveform shape: {debug["waveform_shape"]}')
+        print(f'waveform min/max: {debug["waveform_min"]} / {debug["waveform_max"]}')
+        print(f'scores shape: {debug["scores_shape"]}')
+        print(f'frame embeddings shape: {debug["frame_embeddings_shape"]}')
+        print(f'pooled embedding shape: {debug["pooled_embedding_shape"]}')
+        print(f'spectrogram shape: {debug["spectrogram_shape"]}')
+        print(f'embedding dtype: {debug["embedding_dtype"]}')
+        print(f'cache path: {yamnet_cache_path(split_name, split_key, dry_machine, args.yamnet_pooling)}')
+    raise SystemExit
+
+if args.efficientat_dry_run:
+    if efficientat_setup_error is not None:
+        print(f'EfficientAT dry run cannot continue: {efficientat_setup_error}')
+        raise SystemExit(1)
+    dry_machine = 'grinder'
+    train_machine_mask = np.asarray(train_data['machine_names']) == dry_machine
+    test_machine_mask = np.asarray(test_data['machine_names']) == dry_machine
+    if not np.any(train_machine_mask) or not np.any(test_machine_mask):
+        raise ValueError('EfficientAT dry run requires grinder train and test clips.')
+    train_file = np.asarray(train_data['file_list'])[train_machine_mask][0]
+    test_file = np.asarray(test_data['file_list'])[test_machine_mask][0]
+    print(f'\nEfficientAT dry run')
+    print(f'model name: {args.efficientat_model_name}')
+    print(f'repo dir: {efficientat_load_info["repo_dir"]}')
+    print(f'weight path: {efficientat_load_info["weight_path"]}')
+    print(f'device: {efficientat_device}')
+    for split_name, split_key, file_path in [
+        ('train', train_split, train_file),
+        ('test', eval_split, test_file),
+    ]:
+        pooled, debug = extract_efficientat_file(
+            efficientat_model,
+            efficientat_mel,
+            file_path,
+            args.efficientat_pooling,
+            efficientat_device,
+            return_debug=True,
+        )
+        print(f'\nEfficientAT dry run {split_name}: {file_path}')
+        print(f'waveform shape: {debug["waveform_shape"]}')
+        print(f'mel/spec shape: {debug["spec_shape"]}')
+        print(f'preds shape: {debug["preds_shape"]}')
+        print(f'raw features shape: {debug["raw_features_shape"]}')
+        print(f'pooled embedding shape: {debug["pooled_embedding_shape"]}')
+        print(f'embedding dim: {pooled.shape[0]}')
+        print(f'dtype: {debug["embedding_dtype"]}')
+        print(f'cache path: {efficientat_cache_path(split_name, split_key, dry_machine, args.efficientat_model_name, args.efficientat_pooling)}')
+    raise SystemExit
+
+beats_layer4_reference_by_machine = {}
+yamnet_reference_by_machine = {}
+if args.yamnet_refined_comparison or args.efficientat_refined_comparison:
+    beats_reference_path = 'results/all_machines_layer_sweep_refined_layer3_6.csv'
+    if os.path.exists(beats_reference_path):
+        beats_reference_df = pd.read_csv(beats_reference_path)
+        beats_reference_df = beats_reference_df[
+            (beats_reference_df['variant'] == 'refined_100src_hard40_mix1')
+            & (beats_reference_df['layer'] == 4)
+        ]
+        beats_layer4_reference_by_machine = {
+            row['machine']: row.to_dict()
+            for _, row in beats_reference_df.iterrows()
+        }
+        print(f'Loaded BEATs layer-4 refined reference from {beats_reference_path}')
+    else:
+        print(f'WARNING: BEATs layer-4 refined reference CSV not found: {beats_reference_path}. Continuing without BEATs reference.')
+if args.efficientat_refined_comparison:
+    yamnet_reference_path = 'results/yamnet_refined_vs_beats_layer4_all_machines.csv'
+    if os.path.exists(yamnet_reference_path):
+        yamnet_reference_df = pd.read_csv(yamnet_reference_path)
+        yamnet_reference_df = yamnet_reference_df[
+            yamnet_reference_df['variant'] == 'yamnet_refined_100src_hard40_mix1'
+        ]
+        yamnet_reference_by_machine = {
+            row['machine']: row.to_dict()
+            for _, row in yamnet_reference_df.iterrows()
+        }
+        print(f'Loaded YAMNet refined reference from {yamnet_reference_path}')
+    else:
+        print(f'WARNING: YAMNet refined reference CSV not found: {yamnet_reference_path}. Continuing without YAMNet reference.')
 
 for class_name in machine_names:
 
@@ -784,6 +1438,498 @@ for class_name in machine_names:
     train_dataloader = DataLoader(train_dataset, batch_size=batch_size, pin_memory=False)
     test_dataloader = DataLoader(test_dataset, batch_size=batch_size, pin_memory=False)
     print(f'class name: {class_name}')
+
+    if args.efficientat_refined_comparison:
+        if efficientat_setup_error is not None:
+            print(f'EfficientAT comparison cannot continue: {efficientat_setup_error}')
+            raise SystemExit(1)
+        train_payload = load_or_extract_efficientat_features(
+            efficientat_model,
+            efficientat_mel,
+            train_dataset,
+            'train',
+            train_split,
+            class_name,
+            args.efficientat_model_name,
+            args.efficientat_pooling,
+            efficientat_device,
+        )
+        test_payload = load_or_extract_efficientat_features(
+            efficientat_model,
+            efficientat_mel,
+            test_dataset,
+            'test',
+            eval_split,
+            class_name,
+            args.efficientat_model_name,
+            args.efficientat_pooling,
+            efficientat_device,
+        )
+        X_train = np.asarray(train_payload['embeddings'], dtype=np.float32)
+        X_test = np.asarray(test_payload['embeddings'], dtype=np.float32)
+        embedding_dim = X_train.shape[1]
+        if embedding_dim < 128 or embedding_dim > 20000:
+            print(f'WARNING: EfficientAT embedding dim is unexpected ({embedding_dim}) for {class_name}')
+        if not np.all(np.isfinite(X_train)) or not np.all(np.isfinite(X_test)):
+            print(f'WARNING: EfficientAT embeddings contain NaN/inf for {class_name}')
+
+        y_test = np.asarray(test_payload['labels']).astype(int)
+        test_domains = np.asarray(test_payload['domains'])
+        test_is_source = test_domains == 'source'
+        test_files = np.asarray(test_payload['file_paths'])
+        train_domains = np.asarray(train_payload['domains'])
+        train_labels = np.asarray(train_payload['labels']).astype(int)
+
+        source_train_idx = np.where((train_domains == 'source') & (train_labels == 0))[0]
+        target_train_idx = np.where((train_domains == 'target') & (train_labels == 0))[0]
+        if len(source_train_idx) == 0 or len(target_train_idx) == 0:
+            print(f'WARNING: skip {class_name}: missing source or target official normal train clips')
+            continue
+
+        normal_idx = np.where(y_test == 0)[0]
+        source_count_requested = 100
+        hard_K_requested = 40
+        source_count_used = min(source_count_requested, len(source_train_idx))
+        hard_K_used = min(hard_K_requested, len(normal_idx))
+        if len(source_train_idx) < source_count_requested:
+            print(f'WARNING: {class_name} has only {len(source_train_idx)} source normals; using all available.')
+        if len(normal_idx) < hard_K_requested:
+            print(f'WARNING: {class_name} has only {len(normal_idx)} confirmed-normal test clips; using all available as hard normals.')
+
+        beats_reference_row = beats_layer4_reference_by_machine.get(class_name)
+        beats_reference_memory = beats_reference_row['num_memory_vectors'] if beats_reference_row is not None else np.nan
+
+        def make_efficientat_comparison_row(
+                variant,
+                oracle_ablation,
+                source_count_used_value,
+                hard_K_used_value,
+                hard_source_count,
+                hard_target_count,
+                mix_Ks,
+                source_bank_current,
+                target_original_current,
+                target_bank_current,
+                num_target_mixed,
+                eval_mask,
+        ):
+            y_eval = y_test[eval_mask]
+            X_eval = X_test[eval_mask]
+            details = genrep_domain_normalized_details(
+                source_bank_current,
+                target_bank_current,
+                X_eval,
+                knn_k=1,
+            )
+            scores = details['scores']
+            row = {
+                'machine': class_name,
+                'backend': 'efficientat',
+                'model_name': args.efficientat_model_name,
+                'pooling': args.efficientat_pooling,
+                'variant': variant,
+                'oracle_ablation': oracle_ablation,
+                'source_count_used': source_count_used_value,
+                'official_target_count': len(target_train_idx),
+                'hard_K_used': hard_K_used_value,
+                'hard_source_count': hard_source_count,
+                'hard_target_count': hard_target_count,
+                'mix_Ks': mix_Ks,
+                'knn_k': 1,
+                'embedding_dim': embedding_dim,
+                'num_source_normals': len(source_bank_current),
+                'num_target_original': len(target_original_current),
+                'num_target_mixed': num_target_mixed,
+                'num_memory_vectors': len(source_bank_current) + len(target_bank_current),
+                'relative_memory_cost_vs_beats_layer4_refined': np.nan,
+                'relative_distance_cost_vs_beats_layer4_refined': np.nan,
+                'num_test_normals_eval': int(np.sum(y_eval == 0)),
+                'num_test_anomalies_eval': int(np.sum(y_eval != 0)),
+            }
+            if pd.notna(beats_reference_memory) and beats_reference_memory > 0:
+                row['relative_memory_cost_vs_beats_layer4_refined'] = row['num_memory_vectors'] / beats_reference_memory
+                row['relative_distance_cost_vs_beats_layer4_refined'] = (
+                    row['num_memory_vectors'] * embedding_dim
+                ) / (beats_reference_memory * 6144)
+            row.update(safe_ranking_metrics(y_eval, scores))
+            if pd.notna(row['AUC']) and row['AUC'] < 0.5:
+                print(f'WARNING: AUC below 0.5 for {class_name} {variant}. Check score direction or model failure.')
+            return row, details
+
+        source_full_bank = X_train[source_train_idx]
+        target_official_bank = X_train[target_train_idx]
+        baseline_eval_mask = np.ones(len(y_test), dtype=bool)
+        baseline_row, _ = make_efficientat_comparison_row(
+            'efficientat_baseline_full',
+            False,
+            len(source_train_idx),
+            0,
+            0,
+            0,
+            0,
+            source_full_bank,
+            target_official_bank,
+            target_official_bank,
+            0,
+            baseline_eval_mask,
+        )
+
+        rng = np.random.default_rng(args.random_seed)
+        sampled_source_idx = rng.permutation(source_train_idx)[:source_count_used]
+        source_small_bank = X_train[sampled_source_idx]
+        hard_rank_details = genrep_domain_normalized_details(
+            source_small_bank,
+            target_official_bank,
+            X_test,
+            knn_k=1,
+        )
+        hard_scores = hard_rank_details['scores']
+        hard_order = normal_idx[np.argsort(-hard_scores[normal_idx])]
+        selected_hard_idx = hard_order[:hard_K_used]
+        hard_source_idx = selected_hard_idx[test_is_source[selected_hard_idx]]
+        hard_target_idx = selected_hard_idx[~test_is_source[selected_hard_idx]]
+
+        for rank, test_idx in enumerate(selected_hard_idx, start=1):
+            domain = test_domains[test_idx]
+            efficientat_hard_rows.append({
+                'machine': class_name,
+                'backend': 'efficientat',
+                'model_name': args.efficientat_model_name,
+                'pooling': args.efficientat_pooling,
+                'rank': rank,
+                'file_path': test_files[test_idx],
+                'section_id': section_id_from_file(test_files[test_idx]),
+                'domain': domain,
+                'score': hard_scores[test_idx],
+                'bank_type': domain,
+                'excluded_from_eval': True,
+            })
+
+        source_refined_parts = [source_small_bank]
+        target_refined_parts = [target_official_bank]
+        if len(hard_source_idx) > 0:
+            source_refined_parts.append(X_test[hard_source_idx])
+        if len(hard_target_idx) > 0:
+            target_refined_parts.append(X_test[hard_target_idx])
+        source_refined_bank = np.concatenate(source_refined_parts, axis=0)
+        target_refined_original = np.concatenate(target_refined_parts, axis=0)
+        target_refined_bank, num_target_mixed = add_efficientat_mixed_target_features(
+            source_refined_bank,
+            target_refined_original,
+            1,
+        )
+        refined_eval_mask = np.ones(len(y_test), dtype=bool)
+        refined_eval_mask[selected_hard_idx] = False
+        refined_row, _ = make_efficientat_comparison_row(
+            'efficientat_refined_100src_hard40_mix1',
+            True,
+            source_count_used,
+            hard_K_used,
+            len(hard_source_idx),
+            len(hard_target_idx),
+            1,
+            source_refined_bank,
+            target_refined_original,
+            target_refined_bank,
+            num_target_mixed,
+            refined_eval_mask,
+        )
+        efficientat_comparison_rows.extend([baseline_row, refined_row])
+
+        yamnet_reference_row = yamnet_reference_by_machine.get(class_name)
+        if yamnet_reference_row is not None:
+            yamnet_row = dict(yamnet_reference_row)
+            yamnet_row['model_name'] = 'yamnet'
+            efficientat_comparison_rows.append(yamnet_row)
+
+        if beats_reference_row is not None:
+            beats_row = {
+                'machine': class_name,
+                'backend': 'beats_ft1',
+                'model_name': 'beats_ft1',
+                'pooling': 'temporal_layer4',
+                'variant': 'beats_layer4_refined_reference',
+                'oracle_ablation': True,
+                'source_count_used': beats_reference_row['source_count_used'],
+                'official_target_count': beats_reference_row['official_target_count'],
+                'hard_K_used': beats_reference_row['hard_K_used'],
+                'hard_source_count': beats_reference_row['hard_source_count'],
+                'hard_target_count': beats_reference_row['hard_target_count'],
+                'mix_Ks': beats_reference_row['mix_Ks'],
+                'knn_k': beats_reference_row['knn_k'],
+                'embedding_dim': 6144,
+                'num_source_normals': beats_reference_row['num_source_normals'],
+                'num_target_original': beats_reference_row['num_target_original'],
+                'num_target_mixed': beats_reference_row['num_target_mixed'],
+                'num_memory_vectors': beats_reference_row['num_memory_vectors'],
+                'relative_memory_cost_vs_beats_layer4_refined': 1.0,
+                'relative_distance_cost_vs_beats_layer4_refined': 1.0,
+                'num_test_normals_eval': beats_reference_row['num_test_normals_eval'],
+                'num_test_anomalies_eval': beats_reference_row['num_test_anomalies_eval'],
+                'AUC': beats_reference_row['AUC'],
+                'pAUC': beats_reference_row['pAUC'],
+                'Recall@1%FPR': beats_reference_row['Recall@1%FPR'],
+                'Recall@5%FPR': beats_reference_row['Recall@5%FPR'],
+                'Recall@10%FPR': beats_reference_row['Recall@10%FPR'],
+                'FPR@90%Recall': beats_reference_row['FPR@90%Recall'],
+                'FPR@95%Recall': beats_reference_row['FPR@95%Recall'],
+                'score_gap': beats_reference_row['score_gap'],
+                'standardized_gap': beats_reference_row['standardized_gap'],
+            }
+            efficientat_comparison_rows.append(beats_row)
+
+        print(f'\nEfficientAT comparison sanity: {class_name}')
+        print(f'model_name: {args.efficientat_model_name}')
+        print(f'pooling: {args.efficientat_pooling}')
+        print(f'embedding_dim: {embedding_dim}')
+        print(f'source count: {len(source_train_idx)}')
+        print(f'target count: {len(target_train_idx)}')
+        print(f'hard_K used: {hard_K_used}')
+        print(f'hard source count: {len(hard_source_idx)}')
+        print(f'hard target count: {len(hard_target_idx)}')
+        print(f'target mixed count: {num_target_mixed}')
+        print(f'memory vectors: {refined_row["num_memory_vectors"]}')
+        print(f'pAUC baseline/refined: {baseline_row["pAUC"]} / {refined_row["pAUC"]}')
+        print(f'Recall@5%FPR baseline/refined: {baseline_row["Recall@5%FPR"]} / {refined_row["Recall@5%FPR"]}')
+
+        continue
+
+    if args.yamnet_refined_comparison:
+        train_payload = load_or_extract_yamnet_features(
+            yamnet_model,
+            train_dataset,
+            'train',
+            train_split,
+            class_name,
+            args.yamnet_pooling,
+            audio_length=audio_length,
+        )
+        test_payload = load_or_extract_yamnet_features(
+            yamnet_model,
+            test_dataset,
+            'test',
+            eval_split,
+            class_name,
+            args.yamnet_pooling,
+            audio_length=audio_length,
+        )
+        X_train = np.asarray(train_payload['embeddings'], dtype=np.float32)
+        X_test = np.asarray(test_payload['embeddings'], dtype=np.float32)
+        embedding_dim = X_train.shape[1]
+        if embedding_dim != 1024:
+            print(f'WARNING: expected YAMNet embedding dimension 1024, got {embedding_dim} for {class_name}')
+        if not np.all(np.isfinite(X_train)) or not np.all(np.isfinite(X_test)):
+            print(f'WARNING: YAMNet embeddings contain NaN/inf for {class_name}')
+
+        y_test = np.asarray(test_payload['labels']).astype(int)
+        test_domains = np.asarray(test_payload['domains'])
+        test_is_source = test_domains == 'source'
+        test_files = np.asarray(test_payload['file_paths'])
+        train_domains = np.asarray(train_payload['domains'])
+        train_labels = np.asarray(train_payload['labels']).astype(int)
+
+        source_train_idx = np.where((train_domains == 'source') & (train_labels == 0))[0]
+        target_train_idx = np.where((train_domains == 'target') & (train_labels == 0))[0]
+        if len(source_train_idx) == 0 or len(target_train_idx) == 0:
+            print(f'WARNING: skip {class_name}: missing source or target official normal train clips')
+            continue
+
+        normal_idx = np.where(y_test == 0)[0]
+        source_count_requested = 100
+        hard_K_requested = 40
+        source_count_used = min(source_count_requested, len(source_train_idx))
+        hard_K_used = min(hard_K_requested, len(normal_idx))
+        if len(source_train_idx) < source_count_requested:
+            print(f'WARNING: {class_name} has only {len(source_train_idx)} source normals; using all available.')
+        if len(normal_idx) < hard_K_requested:
+            print(f'WARNING: {class_name} has only {len(normal_idx)} confirmed-normal test clips; using all available as hard normals.')
+
+        beats_reference_row = beats_layer4_reference_by_machine.get(class_name)
+        beats_reference_memory = beats_reference_row['num_memory_vectors'] if beats_reference_row is not None else np.nan
+
+        def make_yamnet_comparison_row(
+                variant,
+                oracle_ablation,
+                source_count_used_value,
+                hard_K_used_value,
+                hard_source_count,
+                hard_target_count,
+                mix_Ks,
+                source_bank_current,
+                target_original_current,
+                target_bank_current,
+                num_target_mixed,
+                eval_mask,
+        ):
+            y_eval = y_test[eval_mask]
+            X_eval = X_test[eval_mask]
+            details = genrep_domain_normalized_details(
+                source_bank_current,
+                target_bank_current,
+                X_eval,
+                knn_k=1,
+            )
+            scores = details['scores']
+            row = {
+                'machine': class_name,
+                'backend': 'yamnet',
+                'pooling': args.yamnet_pooling,
+                'variant': variant,
+                'oracle_ablation': oracle_ablation,
+                'source_count_used': source_count_used_value,
+                'official_target_count': len(target_train_idx),
+                'hard_K_used': hard_K_used_value,
+                'hard_source_count': hard_source_count,
+                'hard_target_count': hard_target_count,
+                'mix_Ks': mix_Ks,
+                'knn_k': 1,
+                'embedding_dim': embedding_dim,
+                'num_source_normals': len(source_bank_current),
+                'num_target_original': len(target_original_current),
+                'num_target_mixed': num_target_mixed,
+                'num_memory_vectors': len(source_bank_current) + len(target_bank_current),
+                'relative_memory_cost_vs_beats_layer4_refined': np.nan,
+                'relative_distance_cost_vs_beats_layer4_refined': np.nan,
+                'num_test_normals_eval': int(np.sum(y_eval == 0)),
+                'num_test_anomalies_eval': int(np.sum(y_eval != 0)),
+            }
+            if pd.notna(beats_reference_memory) and beats_reference_memory > 0:
+                row['relative_memory_cost_vs_beats_layer4_refined'] = row['num_memory_vectors'] / beats_reference_memory
+                row['relative_distance_cost_vs_beats_layer4_refined'] = (
+                    row['num_memory_vectors'] * embedding_dim
+                ) / (beats_reference_memory * 6144)
+            row.update(safe_ranking_metrics(y_eval, scores))
+            if pd.notna(row['AUC']) and row['AUC'] < 0.5:
+                print(f'WARNING: AUC below 0.5 for {class_name} {variant}. Check score direction or model failure.')
+            return row, details
+
+        source_full_bank = X_train[source_train_idx]
+        target_official_bank = X_train[target_train_idx]
+        baseline_eval_mask = np.ones(len(y_test), dtype=bool)
+        baseline_row, _ = make_yamnet_comparison_row(
+            'yamnet_baseline_full',
+            False,
+            len(source_train_idx),
+            0,
+            0,
+            0,
+            0,
+            source_full_bank,
+            target_official_bank,
+            target_official_bank,
+            0,
+            baseline_eval_mask,
+        )
+
+        rng = np.random.default_rng(args.random_seed)
+        sampled_source_idx = rng.permutation(source_train_idx)[:source_count_used]
+        source_small_bank = X_train[sampled_source_idx]
+        hard_rank_details = genrep_domain_normalized_details(
+            source_small_bank,
+            target_official_bank,
+            X_test,
+            knn_k=1,
+        )
+        hard_scores = hard_rank_details['scores']
+        hard_order = normal_idx[np.argsort(-hard_scores[normal_idx])]
+        selected_hard_idx = hard_order[:hard_K_used]
+        hard_source_idx = selected_hard_idx[test_is_source[selected_hard_idx]]
+        hard_target_idx = selected_hard_idx[~test_is_source[selected_hard_idx]]
+
+        for rank, test_idx in enumerate(selected_hard_idx, start=1):
+            domain = test_domains[test_idx]
+            yamnet_hard_rows.append({
+                'machine': class_name,
+                'backend': 'yamnet',
+                'pooling': args.yamnet_pooling,
+                'rank': rank,
+                'file_path': test_files[test_idx],
+                'section_id': section_id_from_file(test_files[test_idx]),
+                'domain': domain,
+                'score': hard_scores[test_idx],
+                'bank_type': domain,
+                'excluded_from_eval': True,
+            })
+
+        source_refined_parts = [source_small_bank]
+        target_refined_parts = [target_official_bank]
+        if len(hard_source_idx) > 0:
+            source_refined_parts.append(X_test[hard_source_idx])
+        if len(hard_target_idx) > 0:
+            target_refined_parts.append(X_test[hard_target_idx])
+        source_refined_bank = np.concatenate(source_refined_parts, axis=0)
+        target_refined_original = np.concatenate(target_refined_parts, axis=0)
+        target_refined_bank, num_target_mixed = add_yamnet_mixed_target_features(
+            source_refined_bank,
+            target_refined_original,
+            1,
+        )
+        refined_eval_mask = np.ones(len(y_test), dtype=bool)
+        refined_eval_mask[selected_hard_idx] = False
+        refined_row, _ = make_yamnet_comparison_row(
+            'yamnet_refined_100src_hard40_mix1',
+            True,
+            source_count_used,
+            hard_K_used,
+            len(hard_source_idx),
+            len(hard_target_idx),
+            1,
+            source_refined_bank,
+            target_refined_original,
+            target_refined_bank,
+            num_target_mixed,
+            refined_eval_mask,
+        )
+        yamnet_comparison_rows.extend([baseline_row, refined_row])
+
+        if beats_reference_row is not None:
+            beats_row = {
+                'machine': class_name,
+                'backend': 'beats_ft1',
+                'pooling': 'temporal_layer4',
+                'variant': 'beats_layer4_refined_reference',
+                'oracle_ablation': True,
+                'source_count_used': beats_reference_row['source_count_used'],
+                'official_target_count': beats_reference_row['official_target_count'],
+                'hard_K_used': beats_reference_row['hard_K_used'],
+                'hard_source_count': beats_reference_row['hard_source_count'],
+                'hard_target_count': beats_reference_row['hard_target_count'],
+                'mix_Ks': beats_reference_row['mix_Ks'],
+                'knn_k': beats_reference_row['knn_k'],
+                'embedding_dim': 6144,
+                'num_source_normals': beats_reference_row['num_source_normals'],
+                'num_target_original': beats_reference_row['num_target_original'],
+                'num_target_mixed': beats_reference_row['num_target_mixed'],
+                'num_memory_vectors': beats_reference_row['num_memory_vectors'],
+                'relative_memory_cost_vs_beats_layer4_refined': 1.0,
+                'relative_distance_cost_vs_beats_layer4_refined': 1.0,
+                'num_test_normals_eval': beats_reference_row['num_test_normals_eval'],
+                'num_test_anomalies_eval': beats_reference_row['num_test_anomalies_eval'],
+                'AUC': beats_reference_row['AUC'],
+                'pAUC': beats_reference_row['pAUC'],
+                'Recall@1%FPR': beats_reference_row['Recall@1%FPR'],
+                'Recall@5%FPR': beats_reference_row['Recall@5%FPR'],
+                'Recall@10%FPR': beats_reference_row['Recall@10%FPR'],
+                'FPR@90%Recall': beats_reference_row['FPR@90%Recall'],
+                'FPR@95%Recall': beats_reference_row['FPR@95%Recall'],
+                'score_gap': beats_reference_row['score_gap'],
+                'standardized_gap': beats_reference_row['standardized_gap'],
+            }
+            yamnet_comparison_rows.append(beats_row)
+
+        print(f'\nYAMNet comparison sanity: {class_name}')
+        print(f'pooling: {args.yamnet_pooling}')
+        print(f'embedding_dim: {embedding_dim}')
+        print(f'source count: {len(source_train_idx)}')
+        print(f'target count: {len(target_train_idx)}')
+        print(f'hard_K used: {hard_K_used}')
+        print(f'hard source vs hard target count: {len(hard_source_idx)} / {len(hard_target_idx)}')
+        print(f'target mixed count: {num_target_mixed}')
+        print(f'memory vectors: {refined_row["num_memory_vectors"]}')
+        print(f'pAUC baseline/refined: {baseline_row["pAUC"]} / {refined_row["pAUC"]}')
+        print(f'Recall@5%FPR baseline/refined: {baseline_row["Recall@5%FPR"]} / {refined_row["Recall@5%FPR"]}')
+
+        continue
 
     # extract train set features
     print(f'len train dataset: {len(train_dataset)}')
@@ -3260,6 +4406,187 @@ for class_name in machine_names:
             encoding='utf-8', index=False, header=False)
         results_dec_best.to_csv(sub_path_mb + '/decision_result_' + class_name + '_section_00' + '_test.csv',
             encoding='utf-8', index=False, header=False)
+
+if args.efficientat_refined_comparison:
+    os.makedirs('results', exist_ok=True)
+    result_columns = [
+        'machine',
+        'backend',
+        'model_name',
+        'pooling',
+        'variant',
+        'oracle_ablation',
+        'source_count_used',
+        'official_target_count',
+        'hard_K_used',
+        'hard_source_count',
+        'hard_target_count',
+        'mix_Ks',
+        'knn_k',
+        'embedding_dim',
+        'num_source_normals',
+        'num_target_original',
+        'num_target_mixed',
+        'num_memory_vectors',
+        'relative_memory_cost_vs_beats_layer4_refined',
+        'relative_distance_cost_vs_beats_layer4_refined',
+        'num_test_normals_eval',
+        'num_test_anomalies_eval',
+        'AUC',
+        'pAUC',
+        'Recall@1%FPR',
+        'Recall@5%FPR',
+        'Recall@10%FPR',
+        'FPR@90%Recall',
+        'FPR@95%Recall',
+        'score_gap',
+        'standardized_gap',
+    ]
+    results_df = pd.DataFrame(efficientat_comparison_rows)
+    if len(results_df) == 0:
+        raise ValueError('No machine rows were produced for --efficientat_refined_comparison')
+    for col in result_columns:
+        if col not in results_df.columns:
+            results_df[col] = pd.NA
+    results_df = results_df[result_columns]
+
+    hard_columns = [
+        'machine',
+        'backend',
+        'model_name',
+        'pooling',
+        'rank',
+        'file_path',
+        'section_id',
+        'domain',
+        'score',
+        'bank_type',
+        'excluded_from_eval',
+    ]
+    hard_df = pd.DataFrame(efficientat_hard_rows)
+    hard_df = hard_df[hard_columns] if len(hard_df) > 0 else pd.DataFrame(columns=hard_columns)
+
+    output_path = 'results/efficientat_mn40_refined_vs_beats_yamnet_all_machines.csv'
+    hard_path = 'results/efficientat_mn40_hard_normals_selected_all_machines.csv'
+    results_df.to_csv(output_path, index=False)
+    hard_df.to_csv(hard_path, index=False)
+
+    macro_columns = [
+        'AUC',
+        'pAUC',
+        'Recall@5%FPR',
+        'num_memory_vectors',
+        'embedding_dim',
+        'relative_distance_cost_vs_beats_layer4_refined',
+    ]
+    macro_rows = []
+    macro_variant_order = [
+        'efficientat_baseline_full',
+        'efficientat_refined_100src_hard40_mix1',
+        'yamnet_refined_100src_hard40_mix1',
+        'beats_layer4_refined_reference',
+    ]
+    for variant_name in macro_variant_order:
+        variant_df = results_df[results_df['variant'] == variant_name]
+        if len(variant_df) == 0:
+            continue
+        row = {'variant': variant_name}
+        for col in macro_columns:
+            row[col] = pd.to_numeric(variant_df[col], errors='coerce').mean()
+        macro_rows.append(row)
+    macro_df = pd.DataFrame(macro_rows)
+
+    print('\nEfficientAT mn40 refined vs BEATs layer-4 and YAMNet references')
+    print(results_df.to_string(index=False))
+    print('\nMacro means')
+    print(macro_df.to_string(index=False))
+    print(f"Save EfficientAT comparison to {output_path}")
+    print(f"Save EfficientAT selected hard-normal details to {hard_path}")
+    print(f"Save log to {save_dir}")
+    raise SystemExit
+
+if args.yamnet_refined_comparison:
+    os.makedirs('results', exist_ok=True)
+    result_columns = [
+        'machine',
+        'backend',
+        'pooling',
+        'variant',
+        'oracle_ablation',
+        'source_count_used',
+        'official_target_count',
+        'hard_K_used',
+        'hard_source_count',
+        'hard_target_count',
+        'mix_Ks',
+        'knn_k',
+        'embedding_dim',
+        'num_source_normals',
+        'num_target_original',
+        'num_target_mixed',
+        'num_memory_vectors',
+        'relative_memory_cost_vs_beats_layer4_refined',
+        'relative_distance_cost_vs_beats_layer4_refined',
+        'num_test_normals_eval',
+        'num_test_anomalies_eval',
+        'AUC',
+        'pAUC',
+        'Recall@1%FPR',
+        'Recall@5%FPR',
+        'Recall@10%FPR',
+        'FPR@90%Recall',
+        'FPR@95%Recall',
+        'score_gap',
+        'standardized_gap',
+    ]
+    results_df = pd.DataFrame(yamnet_comparison_rows)
+    if len(results_df) == 0:
+        raise ValueError('No machine rows were produced for --yamnet_refined_comparison')
+    results_df = results_df[result_columns]
+
+    hard_columns = [
+        'machine',
+        'backend',
+        'pooling',
+        'rank',
+        'file_path',
+        'section_id',
+        'domain',
+        'score',
+        'bank_type',
+        'excluded_from_eval',
+    ]
+    hard_df = pd.DataFrame(yamnet_hard_rows)
+    hard_df = hard_df[hard_columns] if len(hard_df) > 0 else pd.DataFrame(columns=hard_columns)
+
+    output_path = 'results/yamnet_refined_vs_beats_layer4_all_machines.csv'
+    hard_path = 'results/yamnet_hard_normals_selected_all_machines.csv'
+    results_df.to_csv(output_path, index=False)
+    hard_df.to_csv(hard_path, index=False)
+
+    macro_columns = [
+        'AUC',
+        'pAUC',
+        'Recall@5%FPR',
+        'num_memory_vectors',
+        'relative_distance_cost_vs_beats_layer4_refined',
+    ]
+    macro_rows = []
+    for variant_name, variant_df in results_df.groupby('variant', sort=False):
+        row = {'variant': variant_name}
+        for col in macro_columns:
+            row[col] = pd.to_numeric(variant_df[col], errors='coerce').mean()
+        macro_rows.append(row)
+    macro_df = pd.DataFrame(macro_rows)
+
+    print('\nYAMNet refined vs BEATs layer-4 reference')
+    print(results_df.to_string(index=False))
+    print('\nMacro means')
+    print(macro_df.to_string(index=False))
+    print(f"Save YAMNet comparison to {output_path}")
+    print(f"Save YAMNet selected hard-normal details to {hard_path}")
+    print(f"Save log to {save_dir}")
+    raise SystemExit
 
 if args.all_machines_layer_sweep_refined:
     os.makedirs('results', exist_ok=True)
