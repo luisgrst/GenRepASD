@@ -19,7 +19,7 @@ import pandas as pd
 import time
 from tqdm import tqdm
 from scipy.stats import hmean
-from scipy.signal import resample_poly
+from scipy.signal import butter, resample_poly, sosfilt, sosfiltfilt
 from src.datasets.prepare_dcase2023 import get_dcase2023
 from src.datasets.audio_dataset import AudioDataset
 
@@ -84,6 +84,10 @@ parser.add_argument('--efficientat_pooling', type=str, default='default', choice
 parser.add_argument('--efficientat_dry_run', action="store_true", default=False, help='Load EfficientAT and process one grinder train/test clip')
 parser.add_argument('--efficientat_refined_comparison', action="store_true", default=False, help='Compare EfficientAT refined memory against BEATs layer-4 and YAMNet references')
 parser.add_argument('--efficientat_scout', action="store_true", default=False, help='Scout EfficientAT repository, checkpoint, imports, preprocessing, and feature shapes')
+parser.add_argument('--efficientat_tap_scout', action="store_true", default=False, help='Scout EfficientAT intermediate feature-map taps')
+parser.add_argument('--efficientat_tap_dry_run', action="store_true", default=False, help='Extract selected EfficientAT taps for one grinder train/test clip')
+parser.add_argument('--efficientat_tap_sweep', action="store_true", default=False, help='Run EfficientAT selected-tap refined-memory sweep across all DCASE2023 eval machines')
+parser.add_argument('--efficientat_multiview_sweep', action="store_true", default=False, help='Run deterministic multiview score fusion for EfficientAT mn40_as middle_2')
 parser.add_argument('--random_seed', type=int, default=0, help='Random seed for deterministic ablations')
 
 args = parser.parse_args()
@@ -222,7 +226,7 @@ if args.all_machines_layer_sweep_refined:
     args.scoring_mode = 'clip_level'
 if args.yamnet_dry_run or args.yamnet_refined_comparison:
     args.use_yamnet = True
-if args.efficientat_dry_run or args.efficientat_refined_comparison or args.efficientat_scout:
+if args.efficientat_dry_run or args.efficientat_refined_comparison or args.efficientat_scout or args.efficientat_tap_scout or args.efficientat_tap_dry_run or args.efficientat_tap_sweep or args.efficientat_multiview_sweep:
     args.use_efficientat = True
 if args.use_yamnet:
     args.model_name = 'yamnet'
@@ -313,6 +317,14 @@ if args.efficientat_dry_run:
     scoring_condition = f'_efficientat_dry_run_{args.efficientat_model_name}_{args.efficientat_pooling}'
 if args.efficientat_refined_comparison:
     scoring_condition = f'_efficientat_refined_comparison_{args.efficientat_model_name}_{args.efficientat_pooling}'
+if args.efficientat_tap_scout:
+    scoring_condition = f'_efficientat_tap_scout_{args.efficientat_model_name}'
+if args.efficientat_tap_dry_run:
+    scoring_condition = f'_efficientat_tap_dry_run_{args.efficientat_model_name}'
+if args.efficientat_tap_sweep:
+    scoring_condition = f'_efficientat_tap_sweep_{args.efficientat_model_name}'
+if args.efficientat_multiview_sweep:
+    scoring_condition = f'_efficientat_multiview_sweep_{args.efficientat_model_name}_middle2'
 log_condition = f'DNASD_model_name{model_name}_topk{top_k}_trainsplit{train_split}_evalsplit{eval_split}_pooling{pooling_feature}_n_mix_support{n_mix_support}_alpha{alpha}{scoring_condition}'
 save_dir = f"out/{dataset_name}_test/patch_diff_{model_name}/{log_condition}/log_{time.strftime('%Y%m%d-%H%M%S')}"
 if not (args.pseudo_anomaly_comparison or args.boundary_pseudo_comparison or args.radius_boundary_pseudo_comparison):
@@ -1029,6 +1041,48 @@ def load_audio_for_efficientat(file_path, target_sr=32000, audio_length=320000):
     return waveform
 
 
+def apply_audio_view(wav, sr, view):
+    if view == 'raw':
+        return wav.astype(np.float32)
+    if view == 'lowpass_2000':
+        sos = butter(4, 2000, btype='lowpass', fs=sr, output='sos')
+    elif view == 'bandpass_500_4000':
+        sos = butter(4, [500, 4000], btype='bandpass', fs=sr, output='sos')
+    elif view == 'highpass_1000':
+        sos = butter(4, 1000, btype='highpass', fs=sr, output='sos')
+    else:
+        raise ValueError(view)
+    try:
+        out = sosfiltfilt(sos, wav)
+    except Exception:
+        out = sosfilt(sos, wav)
+    out = np.nan_to_num(out).astype(np.float32)
+    return out
+
+
+def load_audio_for_efficientat_view(file_path, view, target_sr=32000, audio_length=320000):
+    import soundfile as sf
+
+    waveform, sample_rate = sf.read(file_path, always_2d=False)
+    if waveform.ndim == 2:
+        waveform = waveform.mean(axis=1)
+    waveform = waveform.astype(np.float32)
+    if sample_rate != target_sr:
+        gcd = np.gcd(sample_rate, target_sr)
+        waveform = resample_poly(waveform, target_sr // gcd, sample_rate // gcd)
+        waveform = waveform.astype(np.float32)
+    if audio_length is not None:
+        if waveform.shape[0] < audio_length:
+            waveform = np.pad(waveform, (0, audio_length - waveform.shape[0]), mode='constant')
+        else:
+            waveform = waveform[:audio_length]
+    waveform = apply_audio_view(waveform, target_sr, view)
+    if not np.all(np.isfinite(waveform)):
+        print(f'WARNING: filtered waveform contains NaN/inf for {file_path} view={view}')
+        waveform = np.nan_to_num(waveform).astype(np.float32)
+    return waveform.astype(np.float32)
+
+
 def pool_efficientat_features(features, pooling):
     features = features.detach().float().cpu()
     if features.dim() == 1:
@@ -1107,6 +1161,356 @@ def load_or_extract_efficientat_features(model, mel, dataset, split_name, split_
 
 def add_efficientat_mixed_target_features(source_bank_current, target_original_current, mix_k):
     return add_yamnet_mixed_target_features(source_bank_current, target_original_current, mix_k)
+
+
+def first_tensor_like(value):
+    if torch.is_tensor(value):
+        return value, None
+    if isinstance(value, (tuple, list)):
+        for idx, item in enumerate(value):
+            if torch.is_tensor(item):
+                return item, f'used first tensor-like item at index {idx}'
+    return None, 'no tensor-like output'
+
+
+def efficientat_tap_embedding_from_tensor(tensor):
+    tensor = tensor.detach().float().cpu()
+    shape = tuple(tensor.shape)
+    reason = 'ok'
+    if tensor.dim() == 1:
+        embedding = tensor
+    elif tensor.dim() == 2:
+        if tensor.shape[0] != 1:
+            return None, shape, '2D output does not have batch size 1'
+        embedding = tensor[0]
+    elif tensor.dim() == 3:
+        if tensor.shape[0] != 1:
+            return None, shape, '3D output does not have batch size 1'
+        x = tensor[0]
+        if x.shape[0] >= x.shape[1]:
+            embedding = x.mean(dim=1)
+            reason = 'interpreted as [B, D, T], mean over T'
+        else:
+            embedding = x.mean(dim=0)
+            reason = 'interpreted as [B, T, D], mean over T'
+    elif tensor.dim() == 4:
+        if tensor.shape[0] != 1:
+            return None, shape, '4D output does not have batch size 1'
+        # EfficientAT/MobileNet is PyTorch channel-first. This also handles the documented [B, C, T, F] case.
+        embedding = tensor[0].mean(dim=(1, 2))
+        reason = 'interpreted as [B, C, T, F], global average pooled over T/F'
+    else:
+        return None, shape, f'unsupported tensor rank {tensor.dim()}'
+
+    embedding = embedding.numpy().astype(np.float32)
+    if not np.all(np.isfinite(embedding)):
+        return None, shape, 'embedding contains NaN/inf'
+    if embedding.shape[0] > 20000:
+        return None, shape, f'embedding dimension {embedding.shape[0]} > 20000'
+    if embedding.shape[0] < 16:
+        return None, shape, f'embedding dimension {embedding.shape[0]} < 16'
+    return embedding, shape, reason
+
+
+def efficientat_tap_candidate_module_names(model):
+    names = []
+    if hasattr(model, 'features'):
+        for idx, module in enumerate(model.features):
+            names.append(f'features.{idx}')
+    for preferred in ['backbone', 'blocks', 'stages', 'layers']:
+        if hasattr(model, preferred):
+            names.append(preferred)
+    if hasattr(model, 'classifier'):
+        names.append('classifier.0')
+        names.append('classifier.2')
+    seen = set()
+    existing = dict(model.named_modules())
+    filtered = []
+    for name in names:
+        if name in existing and name not in seen:
+            filtered.append(name)
+            seen.add(name)
+    return filtered
+
+
+def collect_efficientat_tap_outputs(model, mel, file_path, tap_module_names, device):
+    modules = dict(model.named_modules())
+    captured = {}
+    handles = []
+
+    def make_hook(module_name):
+        def hook(_module, _inputs, output):
+            captured[module_name] = output
+        return hook
+
+    for module_name in tap_module_names:
+        if module_name not in modules:
+            print(f'WARNING: EfficientAT tap hook did not register, module not found: {module_name}')
+            continue
+        handles.append(modules[module_name].register_forward_hook(make_hook(module_name)))
+    try:
+        pooled, debug = extract_efficientat_file(model, mel, file_path, 'default', device, return_debug=True)
+    finally:
+        for handle in handles:
+            handle.remove()
+    return captured, pooled, debug
+
+
+def efficientat_tap_output_row(tap_id, module_name, module, raw_output):
+    tensor, tensor_note = first_tensor_like(raw_output)
+    row = {
+        'tap_id': tap_id,
+        'module_name': module_name,
+        'module_class': module.__class__.__name__ if module is not None else 'final_default',
+        'output_type': type(raw_output).__name__,
+        'raw_shape': pd.NA,
+        'num_elements': pd.NA,
+        'tensor_like': tensor is not None,
+        'usable': False,
+        'embedding_dim': pd.NA,
+        'reason': tensor_note or '',
+    }
+    if tensor is None:
+        return row, None
+    row['raw_shape'] = tuple(tensor.shape)
+    row['num_elements'] = int(tensor.numel())
+    embedding, raw_shape, reason = efficientat_tap_embedding_from_tensor(tensor)
+    row['raw_shape'] = raw_shape
+    row['reason'] = '; '.join([part for part in [row['reason'], reason] if part])
+    if embedding is not None:
+        row['usable'] = True
+        row['embedding_dim'] = int(embedding.shape[0])
+    return row, embedding
+
+
+def selected_efficientat_taps(model):
+    modules = dict(model.named_modules())
+    wanted = [
+        ('early', 'features.2'),
+        ('middle_1', 'features.6'),
+        ('middle_2', 'features.10'),
+        ('late', 'features.15'),
+        ('pre_head', 'features.16'),
+        ('final_default', 'final_default'),
+    ]
+    return [
+        {
+            'tap_id': tap_id,
+            'module_name': module_name,
+            'module_class': modules[module_name].__class__.__name__ if module_name in modules else 'final_default',
+            'tap_pooling': 'gap',
+        }
+        for tap_id, module_name in wanted
+        if module_name == 'final_default' or module_name in modules
+    ]
+
+
+def extract_efficientat_taps_file(model, mel, file_path, tap_specs, device, return_debug=False):
+    module_specs = [spec for spec in tap_specs if spec['module_name'] != 'final_default']
+    module_names = [spec['module_name'] for spec in module_specs]
+    captured, final_embedding, final_debug = collect_efficientat_tap_outputs(model, mel, file_path, module_names, device)
+    modules = dict(model.named_modules())
+    embeddings = {}
+    debug_rows = []
+    for spec in tap_specs:
+        tap_id = spec['tap_id']
+        module_name = spec['module_name']
+        if module_name == 'final_default':
+            embedding = final_embedding
+            debug = {
+                'tap_id': tap_id,
+                'module_name': module_name,
+                'module_class': 'final_default',
+                'raw_shape': final_debug['raw_features_shape'],
+                'pooled_embedding_shape': final_embedding.shape,
+                'embedding_dim': int(final_embedding.shape[0]),
+                'dtype': str(final_embedding.dtype),
+                'min': float(np.min(final_embedding)),
+                'max': float(np.max(final_embedding)),
+                'mean': float(np.mean(final_embedding)),
+                'reason': 'model exported final features',
+            }
+        elif module_name not in captured:
+            print(f'WARNING: EfficientAT tap hook did not fire: {tap_id} ({module_name}) for {file_path}')
+            continue
+        else:
+            row, embedding = efficientat_tap_output_row(tap_id, module_name, modules.get(module_name), captured[module_name])
+            if embedding is None:
+                print(f'WARNING: skip EfficientAT tap {tap_id} ({module_name}) for {file_path}: {row["reason"]}')
+                continue
+            debug = {
+                'tap_id': tap_id,
+                'module_name': module_name,
+                'module_class': row['module_class'],
+                'raw_shape': row['raw_shape'],
+                'pooled_embedding_shape': embedding.shape,
+                'embedding_dim': int(embedding.shape[0]),
+                'dtype': str(embedding.dtype),
+                'min': float(np.min(embedding)),
+                'max': float(np.max(embedding)),
+                'mean': float(np.mean(embedding)),
+                'reason': row['reason'],
+            }
+        if not np.all(np.isfinite(embedding)):
+            print(f'WARNING: EfficientAT tap embedding contains NaN/inf: {tap_id} {file_path}')
+            continue
+        if embedding.shape[0] > 20000 or embedding.shape[0] < 16:
+            print(f'WARNING: EfficientAT tap embedding dim is unusable ({embedding.shape[0]}): {tap_id} {file_path}')
+            continue
+        embeddings[tap_id] = embedding.astype(np.float32)
+        debug_rows.append(debug)
+    if return_debug:
+        return embeddings, debug_rows, final_debug
+    return embeddings
+
+
+def efficientat_tap_cache_path(split_name, split_key, class_name, model_name, tap_id):
+    root = f'{split_name}_features_efficientat_{model_name}_tap_{tap_id}'
+    save_dir_path = f'temp_dcase2023_{split_key}'
+    file_name = f'{split_name}_efficientat_{model_name}_tap_{tap_id}_{class_name}.pkl'
+    return os.path.join(root, save_dir_path, file_name)
+
+
+def load_or_extract_efficientat_tap_features(model, mel, dataset, split_name, split_key, class_name, model_name, tap_spec, device):
+    tap_id = tap_spec['tap_id']
+    cache_path = efficientat_tap_cache_path(split_name, split_key, class_name, model_name, tap_id)
+    if os.path.exists(cache_path):
+        print(f'load EfficientAT tap {split_name} features from: {cache_path}')
+        with open(cache_path, 'rb') as f:
+            payload = pickle.load(f)
+        embeddings = np.asarray(payload['embeddings'], dtype=np.float32)
+        print(f'EfficientAT tap {tap_id} {split_name} embeddings shape: {embeddings.shape}')
+        return payload
+
+    os.makedirs(os.path.dirname(cache_path), exist_ok=True)
+    embeddings = []
+    single_tap = [tap_spec]
+    for file_path in tqdm(dataset.file_list, f'| EfficientAT tap {tap_id} extraction | {split_name} | {class_name} |'):
+        tap_embeddings = extract_efficientat_taps_file(model, mel, file_path, single_tap, device)
+        if tap_id not in tap_embeddings:
+            raise ValueError(f'EfficientAT tap {tap_id} did not produce embedding for {file_path}')
+        embeddings.append(tap_embeddings[tap_id])
+    embeddings = np.stack(embeddings).astype(np.float32)
+    payload = {
+        'embeddings': embeddings,
+        'file_paths': list(dataset.file_list),
+        'labels': list(dataset.label_list),
+        'domains': list(getattr(dataset, 'source_list', [pd.NA] * len(dataset.file_list))),
+        'section_ids': [section_id_from_file(file_path) for file_path in dataset.file_list],
+        'machine': class_name,
+        'backend': 'efficientat',
+        'model_name': model_name,
+        'tap_id': tap_id,
+        'module_name': tap_spec['module_name'],
+        'tap_pooling': 'gap',
+        'embedding_dim': int(embeddings.shape[1]),
+    }
+    print(f'save EfficientAT tap {tap_id} {split_name} features to: {cache_path}')
+    with open(cache_path, 'wb') as f:
+        pickle.dump(payload, f)
+    print(f'EfficientAT tap {tap_id} {split_name} embeddings shape: {embeddings.shape}')
+    return payload
+
+
+def efficientat_middle2_multiview_cache_path(split_name, split_key, class_name, view):
+    root = f'{split_name}_features_efficientat_mn40_as_middle2_{view}'
+    save_dir_path = f'temp_dcase2023_{split_key}'
+    file_name = f'{split_name}_efficientat_mn40_as_middle2_{view}_{class_name}.pkl'
+    return os.path.join(root, save_dir_path, file_name)
+
+
+def extract_efficientat_middle2_view_file(model, mel, file_path, view, device, return_debug=False):
+    waveform = load_audio_for_efficientat_view(file_path, view)
+    waveform_tensor = torch.from_numpy(waveform[None, :]).to(device)
+    captured = {}
+    modules = dict(model.named_modules())
+    module_name = 'features.10'
+    if module_name not in modules:
+        raise ValueError('EfficientAT middle_2 module features.10 not found')
+
+    def hook(_module, _inputs, output):
+        captured[module_name] = output
+
+    handle = modules[module_name].register_forward_hook(hook)
+    try:
+        with torch.no_grad():
+            spec = mel(waveform_tensor)
+            _preds, _features = model(spec.unsqueeze(0))
+    finally:
+        handle.remove()
+    if module_name not in captured:
+        raise ValueError(f'EfficientAT middle_2 hook did not fire for {file_path}')
+    embedding, raw_shape, reason = efficientat_tap_embedding_from_tensor(captured[module_name])
+    if embedding is None:
+        raise ValueError(f'EfficientAT middle_2 view embedding failed for {file_path} view={view}: {reason}')
+    if not np.all(np.isfinite(embedding)):
+        print(f'WARNING: EfficientAT middle_2 embedding contains NaN/inf for {file_path} view={view}')
+    if return_debug:
+        return embedding.astype(np.float32), {
+            'waveform_shape': waveform.shape,
+            'waveform_min': float(np.min(waveform)),
+            'waveform_max': float(np.max(waveform)),
+            'spec_shape': tuple(spec.shape),
+            'raw_shape': raw_shape,
+            'pooled_embedding_shape': embedding.shape,
+            'embedding_dtype': str(embedding.dtype),
+            'reason': reason,
+        }
+    return embedding.astype(np.float32)
+
+
+def load_or_extract_efficientat_middle2_view_features(model, mel, dataset, split_name, split_key, class_name, view, device):
+    cache_path = efficientat_middle2_multiview_cache_path(split_name, split_key, class_name, view)
+    if os.path.exists(cache_path):
+        print(f'load EfficientAT middle_2 {view} {split_name} features from: {cache_path}')
+        with open(cache_path, 'rb') as f:
+            payload = pickle.load(f)
+        embeddings = np.asarray(payload['embeddings'], dtype=np.float32)
+        print(f'EfficientAT middle_2 {view} {split_name} embeddings shape: {embeddings.shape}')
+        return payload
+
+    os.makedirs(os.path.dirname(cache_path), exist_ok=True)
+    embeddings = []
+    min_values = []
+    max_values = []
+    for file_path in tqdm(dataset.file_list, f'| EfficientAT middle_2 {view} extraction | {split_name} | {class_name} |'):
+        embedding, debug = extract_efficientat_middle2_view_file(model, mel, file_path, view, device, return_debug=True)
+        embeddings.append(embedding)
+        min_values.append(debug['waveform_min'])
+        max_values.append(debug['waveform_max'])
+    embeddings = np.stack(embeddings).astype(np.float32)
+    if not np.all(np.isfinite(embeddings)):
+        print(f'WARNING: EfficientAT middle_2 {view} embeddings contain NaN/inf for {class_name} {split_name}')
+    payload = {
+        'embeddings': embeddings,
+        'file_paths': list(dataset.file_list),
+        'labels': list(dataset.label_list),
+        'domains': list(getattr(dataset, 'source_list', [pd.NA] * len(dataset.file_list))),
+        'section_ids': [section_id_from_file(file_path) for file_path in dataset.file_list],
+        'machine': class_name,
+        'backend': 'efficientat',
+        'model_name': 'mn40_as',
+        'tap_id': 'middle_2',
+        'module_name': 'features.10',
+        'view': view,
+        'embedding_dim': int(embeddings.shape[1]),
+        'waveform_min': float(np.min(min_values)),
+        'waveform_max': float(np.max(max_values)),
+    }
+    print(f'save EfficientAT middle_2 {view} {split_name} features to: {cache_path}')
+    print(f'filter waveform min/max for {class_name} {split_name} {view}: {payload["waveform_min"]} / {payload["waveform_max"]}')
+    with open(cache_path, 'wb') as f:
+        pickle.dump(payload, f)
+    print(f'EfficientAT middle_2 {view} {split_name} embeddings shape: {embeddings.shape}')
+    return payload
+
+
+def robust_z_scores(scores, calibration_scores):
+    calibration_scores = np.asarray(calibration_scores, dtype=np.float64)
+    scores = np.asarray(scores, dtype=np.float64)
+    median = np.median(calibration_scores)
+    mad = np.median(np.abs(calibration_scores - median))
+    return (scores - median) / (mad + 1e-8), median, mad
 
 
 def linear_probe_oof_scores(X, y):
@@ -1195,6 +1599,10 @@ yamnet_comparison_rows = []
 yamnet_hard_rows = []
 efficientat_comparison_rows = []
 efficientat_hard_rows = []
+efficientat_tap_sweep_rows = []
+efficientat_tap_hard_rows = []
+efficientat_multiview_rows = []
+efficientat_multiview_hard_rows = []
 
 if args.frame_level_comparison:
     score_variants = [
@@ -1306,6 +1714,110 @@ if args.efficientat_scout:
         raise SystemExit(1)
     raise SystemExit
 
+if args.efficientat_tap_scout:
+    os.makedirs('results', exist_ok=True)
+    if efficientat_setup_error is not None:
+        print(f'EfficientAT tap scout cannot continue: {efficientat_setup_error}')
+        raise SystemExit(1)
+    dry_machine = 'grinder'
+    train_machine_mask = np.asarray(train_data['machine_names']) == dry_machine
+    if not np.any(train_machine_mask):
+        raise ValueError('EfficientAT tap scout requires a grinder train clip.')
+    train_file = np.asarray(train_data['file_list'])[train_machine_mask][0]
+    modules = dict(efficientat_model.named_modules())
+    candidate_names = efficientat_tap_candidate_module_names(efficientat_model)
+    captured, final_embedding, final_debug = collect_efficientat_tap_outputs(
+        efficientat_model,
+        efficientat_mel,
+        train_file,
+        candidate_names,
+        efficientat_device,
+    )
+    rows = []
+    for module_name in candidate_names:
+        if module_name not in captured:
+            rows.append({
+                'tap_id': module_name.replace('.', '_'),
+                'module_name': module_name,
+                'module_class': modules[module_name].__class__.__name__,
+                'output_type': 'missing',
+                'raw_shape': pd.NA,
+                'num_elements': pd.NA,
+                'tensor_like': False,
+                'usable': False,
+                'embedding_dim': pd.NA,
+                'reason': 'hook did not fire',
+            })
+            print(f'WARNING: EfficientAT tap scout hook did not fire: {module_name}')
+            continue
+        row, _ = efficientat_tap_output_row(
+            module_name.replace('.', '_'),
+            module_name,
+            modules.get(module_name),
+            captured[module_name],
+        )
+        rows.append(row)
+    rows.append({
+        'tap_id': 'final_default',
+        'module_name': 'final_default',
+        'module_class': 'final_default',
+        'output_type': 'Tensor',
+        'raw_shape': final_debug['raw_features_shape'],
+        'num_elements': int(np.prod(final_debug['raw_features_shape'])),
+        'tensor_like': True,
+        'usable': True,
+        'embedding_dim': int(final_embedding.shape[0]),
+        'reason': 'model exported final features',
+    })
+    scout_df = pd.DataFrame(rows)
+    scout_csv_path = 'results/efficientat_tap_scout_mn40.csv'
+    scout_md_path = 'results/efficientat_tap_scout_mn40.md'
+    scout_df.to_csv(scout_csv_path, index=False)
+
+    selected_df = pd.DataFrame(selected_efficientat_taps(efficientat_model))
+    report_lines = [
+        '# EfficientAT Tap Scout mn40_as',
+        '',
+        f'- Model name: `{args.efficientat_model_name}`',
+        f'- Repo dir: `{efficientat_load_info["repo_dir"]}`',
+        f'- Weight path: `{efficientat_load_info["weight_path"]}`',
+        f'- Probe clip: `{train_file}`',
+        f'- Forward signature: `{efficientat_load_info["model_forward_signature"]}`',
+        f'- Tap pooling: `gap`',
+        f'- Candidate hooked modules: `{len(candidate_names)}`',
+        '',
+        '## Selected First-Sweep Taps',
+        '',
+    ]
+    for _, row in selected_df.iterrows():
+        match = scout_df[scout_df['module_name'] == row['module_name']]
+        if row['module_name'] == 'final_default':
+            raw_shape = final_debug['raw_features_shape']
+            embedding_dim = final_embedding.shape[0]
+            reason = 'current final/default feature'
+        elif len(match) > 0:
+            raw_shape = match.iloc[0]['raw_shape']
+            embedding_dim = match.iloc[0]['embedding_dim']
+            reason = match.iloc[0]['reason']
+        else:
+            raw_shape = pd.NA
+            embedding_dim = pd.NA
+            reason = 'not present in scout rows'
+        report_lines.append(f'- `{row["tap_id"]}`: `{row["module_name"]}` ({row["module_class"]}), raw `{raw_shape}`, dim `{embedding_dim}`, {reason}')
+    report_lines.extend([
+        '',
+        '## Candidate Rows',
+        '',
+        '```',
+        scout_df.to_string(index=False),
+        '```',
+    ])
+    with open(scout_md_path, 'w', encoding='utf-8') as f:
+        f.write('\n'.join(report_lines) + '\n')
+    print(f'Save EfficientAT tap scout markdown to {scout_md_path}')
+    print(f'Save EfficientAT tap scout CSV to {scout_csv_path}')
+    raise SystemExit
+
 if args.yamnet_dry_run:
     dry_machine = 'grinder'
     train_machine_mask = np.asarray(train_data['machine_names']) == dry_machine
@@ -1375,9 +1887,63 @@ if args.efficientat_dry_run:
         print(f'cache path: {efficientat_cache_path(split_name, split_key, dry_machine, args.efficientat_model_name, args.efficientat_pooling)}')
     raise SystemExit
 
+if args.efficientat_tap_dry_run:
+    os.makedirs('results', exist_ok=True)
+    if efficientat_setup_error is not None:
+        print(f'EfficientAT tap dry run cannot continue: {efficientat_setup_error}')
+        raise SystemExit(1)
+    dry_machine = 'grinder'
+    train_machine_mask = np.asarray(train_data['machine_names']) == dry_machine
+    test_machine_mask = np.asarray(test_data['machine_names']) == dry_machine
+    if not np.any(train_machine_mask) or not np.any(test_machine_mask):
+        raise ValueError('EfficientAT tap dry run requires grinder train and test clips.')
+    train_file = np.asarray(train_data['file_list'])[train_machine_mask][0]
+    test_file = np.asarray(test_data['file_list'])[test_machine_mask][0]
+    tap_specs = selected_efficientat_taps(efficientat_model)
+    selected_rows = []
+    print('\nEfficientAT tap dry run')
+    print(f'model name: {args.efficientat_model_name}')
+    print(f'repo dir: {efficientat_load_info["repo_dir"]}')
+    print(f'weight path: {efficientat_load_info["weight_path"]}')
+    print(f'device: {efficientat_device}')
+    print(f'tap count: {len(tap_specs)}')
+    for split_name, file_path in [('train', train_file), ('test', test_file)]:
+        embeddings, debug_rows, _ = extract_efficientat_taps_file(
+            efficientat_model,
+            efficientat_mel,
+            file_path,
+            tap_specs,
+            efficientat_device,
+            return_debug=True,
+        )
+        print(f'\nEfficientAT tap dry run {split_name}: {file_path}')
+        for debug in debug_rows:
+            print(f'tap name: {debug["tap_id"]}')
+            print(f'module name: {debug["module_name"]}')
+            print(f'raw output shape: {debug["raw_shape"]}')
+            print(f'pooled embedding shape: {debug["pooled_embedding_shape"]}')
+            print(f'embedding dim: {debug["embedding_dim"]}')
+            print(f'dtype: {debug["dtype"]}')
+            print(f'min/max/mean: {debug["min"]} / {debug["max"]} / {debug["mean"]}')
+            if split_name == 'train':
+                selected_rows.append({
+                    'tap_id': debug['tap_id'],
+                    'module_name': debug['module_name'],
+                    'module_class': debug['module_class'],
+                    'raw_shape': debug['raw_shape'],
+                    'embedding_dim': debug['embedding_dim'],
+                    'selected': debug['tap_id'] in embeddings,
+                    'reason': debug['reason'],
+                })
+    selected_path = 'results/efficientat_tap_selected_mn40.csv'
+    pd.DataFrame(selected_rows).to_csv(selected_path, index=False)
+    print(f'Save selected EfficientAT tap list to {selected_path}')
+    raise SystemExit
+
 beats_layer4_reference_by_machine = {}
 yamnet_reference_by_machine = {}
-if args.yamnet_refined_comparison or args.efficientat_refined_comparison:
+efficientat_final_reference_by_machine = {}
+if args.yamnet_refined_comparison or args.efficientat_refined_comparison or args.efficientat_tap_sweep or args.efficientat_multiview_sweep:
     beats_reference_path = 'results/all_machines_layer_sweep_refined_layer3_6.csv'
     if os.path.exists(beats_reference_path):
         beats_reference_df = pd.read_csv(beats_reference_path)
@@ -1392,7 +1958,7 @@ if args.yamnet_refined_comparison or args.efficientat_refined_comparison:
         print(f'Loaded BEATs layer-4 refined reference from {beats_reference_path}')
     else:
         print(f'WARNING: BEATs layer-4 refined reference CSV not found: {beats_reference_path}. Continuing without BEATs reference.')
-if args.efficientat_refined_comparison:
+if args.efficientat_refined_comparison or args.efficientat_tap_sweep or args.efficientat_multiview_sweep:
     yamnet_reference_path = 'results/yamnet_refined_vs_beats_layer4_all_machines.csv'
     if os.path.exists(yamnet_reference_path):
         yamnet_reference_df = pd.read_csv(yamnet_reference_path)
@@ -1406,6 +1972,20 @@ if args.efficientat_refined_comparison:
         print(f'Loaded YAMNet refined reference from {yamnet_reference_path}')
     else:
         print(f'WARNING: YAMNet refined reference CSV not found: {yamnet_reference_path}. Continuing without YAMNet reference.')
+if args.efficientat_tap_sweep:
+    efficientat_final_reference_path = 'results/efficientat_mn40_refined_vs_beats_yamnet_all_machines.csv'
+    if os.path.exists(efficientat_final_reference_path):
+        efficientat_final_reference_df = pd.read_csv(efficientat_final_reference_path)
+        efficientat_final_reference_df = efficientat_final_reference_df[
+            efficientat_final_reference_df['variant'] == 'efficientat_refined_100src_hard40_mix1'
+        ]
+        efficientat_final_reference_by_machine = {
+            row['machine']: row.to_dict()
+            for _, row in efficientat_final_reference_df.iterrows()
+        }
+        print(f'Loaded EfficientAT final/default reference from {efficientat_final_reference_path}')
+    else:
+        print(f'WARNING: EfficientAT final/default reference CSV not found: {efficientat_final_reference_path}. Continuing without final/default reference.')
 
 for class_name in machine_names:
 
@@ -1438,6 +2018,451 @@ for class_name in machine_names:
     train_dataloader = DataLoader(train_dataset, batch_size=batch_size, pin_memory=False)
     test_dataloader = DataLoader(test_dataset, batch_size=batch_size, pin_memory=False)
     print(f'class name: {class_name}')
+
+    if args.efficientat_multiview_sweep:
+        if efficientat_setup_error is not None:
+            print(f'EfficientAT multiview sweep cannot continue: {efficientat_setup_error}')
+            raise SystemExit(1)
+        views = ['raw', 'lowpass_2000', 'bandpass_500_4000', 'highpass_1000']
+        fusion_variants = [
+            ('raw_only', ['raw']),
+            ('raw_lowpass_mean', ['raw', 'lowpass_2000']),
+            ('raw_bandpass_mean', ['raw', 'bandpass_500_4000']),
+            ('raw_highpass_mean', ['raw', 'highpass_1000']),
+            ('raw_lowpass_bandpass_mean', ['raw', 'lowpass_2000', 'bandpass_500_4000']),
+            ('raw_highpass_bandpass_mean', ['raw', 'highpass_1000', 'bandpass_500_4000']),
+            ('raw_all_mean', ['raw', 'lowpass_2000', 'bandpass_500_4000', 'highpass_1000']),
+        ]
+        train_payloads = {}
+        test_payloads = {}
+        for view in views:
+            train_payloads[view] = load_or_extract_efficientat_middle2_view_features(
+                efficientat_model,
+                efficientat_mel,
+                train_dataset,
+                'train',
+                train_split,
+                class_name,
+                view,
+                efficientat_device,
+            )
+            test_payloads[view] = load_or_extract_efficientat_middle2_view_features(
+                efficientat_model,
+                efficientat_mel,
+                test_dataset,
+                'test',
+                eval_split,
+                class_name,
+                view,
+                efficientat_device,
+            )
+            print(f'machine: {class_name}')
+            print(f'view: {view}')
+            print(f'embedding_dim: {np.asarray(train_payloads[view]["embeddings"]).shape[1]}')
+            print(f'filter waveform min/max: {train_payloads[view].get("waveform_min", pd.NA)} / {train_payloads[view].get("waveform_max", pd.NA)}')
+
+        raw_train_payload = train_payloads['raw']
+        raw_test_payload = test_payloads['raw']
+        y_test = np.asarray(raw_test_payload['labels']).astype(int)
+        test_domains = np.asarray(raw_test_payload['domains'])
+        test_is_source = test_domains == 'source'
+        test_files = np.asarray(raw_test_payload['file_paths'])
+        train_domains = np.asarray(raw_train_payload['domains'])
+        train_labels = np.asarray(raw_train_payload['labels']).astype(int)
+        source_train_idx = np.where((train_domains == 'source') & (train_labels == 0))[0]
+        target_train_idx = np.where((train_domains == 'target') & (train_labels == 0))[0]
+        if len(source_train_idx) == 0 or len(target_train_idx) == 0:
+            print(f'WARNING: skip {class_name}: missing source or target official normal train clips')
+            continue
+
+        source_count = min(100, len(source_train_idx))
+        normal_idx = np.where(y_test == 0)[0]
+        hard_K = min(40, len(normal_idx))
+        rng = np.random.default_rng(args.random_seed)
+        sampled_source_idx = rng.permutation(source_train_idx)[:source_count]
+        X_raw_train = np.asarray(raw_train_payload['embeddings'], dtype=np.float32)
+        X_raw_test = np.asarray(raw_test_payload['embeddings'], dtype=np.float32)
+        raw_source_small_bank = X_raw_train[sampled_source_idx]
+        raw_target_official_bank = X_raw_train[target_train_idx]
+        raw_hard_rank_details = genrep_domain_normalized_details(
+            raw_source_small_bank,
+            raw_target_official_bank,
+            X_raw_test,
+            knn_k=1,
+        )
+        raw_hard_scores = raw_hard_rank_details['scores']
+        hard_order = normal_idx[np.argsort(-raw_hard_scores[normal_idx])]
+        selected_hard_idx = hard_order[:hard_K]
+        hard_source_idx = selected_hard_idx[test_is_source[selected_hard_idx]]
+        hard_target_idx = selected_hard_idx[~test_is_source[selected_hard_idx]]
+        print(f'hard normals selected: {len(selected_hard_idx)}')
+        for rank, test_idx in enumerate(selected_hard_idx, start=1):
+            domain = test_domains[test_idx]
+            efficientat_multiview_hard_rows.append({
+                'machine': class_name,
+                'rank': rank,
+                'file_path': test_files[test_idx],
+                'section_id': section_id_from_file(test_files[test_idx]),
+                'domain': domain,
+                'raw_score': raw_hard_scores[test_idx],
+                'bank_type': domain,
+                'excluded_from_eval': True,
+            })
+
+        eval_mask = np.ones(len(y_test), dtype=bool)
+        eval_mask[selected_hard_idx] = False
+        y_eval = y_test[eval_mask]
+        beats_reference_row = beats_layer4_reference_by_machine.get(class_name)
+        if beats_reference_row is not None and pd.notna(beats_reference_row['num_memory_vectors']):
+            beats_reference_memory = beats_reference_row['num_memory_vectors']
+        else:
+            beats_reference_memory = 180
+            print(f'WARNING: BEATs layer-4 refined memory unavailable for {class_name}; using 180 vectors for cost proxy.')
+
+        per_view = {}
+        for view in views:
+            X_train = np.asarray(train_payloads[view]['embeddings'], dtype=np.float32)
+            X_test = np.asarray(test_payloads[view]['embeddings'], dtype=np.float32)
+            embedding_dim = X_train.shape[1]
+            if not np.all(np.isfinite(X_train)) or not np.all(np.isfinite(X_test)):
+                print(f'WARNING: EfficientAT multiview embeddings contain NaN/inf for {class_name} {view}')
+            source_small_bank = X_train[sampled_source_idx]
+            target_refined_parts = [X_train[target_train_idx]]
+            source_refined_parts = [source_small_bank]
+            if len(hard_source_idx) > 0:
+                source_refined_parts.append(X_test[hard_source_idx])
+            if len(hard_target_idx) > 0:
+                target_refined_parts.append(X_test[hard_target_idx])
+            source_refined_bank = np.concatenate(source_refined_parts, axis=0)
+            target_refined_original = np.concatenate(target_refined_parts, axis=0)
+            target_refined_bank, num_target_mixed = add_efficientat_mixed_target_features(
+                source_refined_bank,
+                target_refined_original,
+                1,
+            )
+            details = genrep_domain_normalized_details(
+                source_refined_bank,
+                target_refined_bank,
+                X_test[eval_mask],
+                knn_k=1,
+            )
+            eval_scores = details['scores']
+            calibration_idx = np.setdiff1d(source_train_idx, sampled_source_idx, assume_unique=False)
+            calibration_parts = []
+            if len(calibration_idx) > 0:
+                calibration_parts.append(X_train[calibration_idx])
+            if len(target_train_idx) > 0:
+                calibration_parts.append(X_train[target_train_idx])
+            if len(calibration_parts) > 0:
+                calibration_X = np.concatenate(calibration_parts, axis=0)
+                calibration_details = genrep_domain_normalized_details(
+                    source_refined_bank,
+                    target_refined_bank,
+                    calibration_X,
+                    knn_k=1,
+                )
+                calibration_scores = calibration_details['scores']
+            else:
+                print(f'WARNING: calibration pool is empty for {class_name} {view}; using memory self-score statistics.')
+                memory_self = np.concatenate([source_refined_bank, target_refined_original], axis=0)
+                calibration_details = genrep_domain_normalized_details(
+                    source_refined_bank,
+                    target_refined_bank,
+                    memory_self,
+                    knn_k=1,
+                )
+                calibration_scores = calibration_details['scores']
+            z_scores, cal_median, cal_mad = robust_z_scores(eval_scores, calibration_scores)
+            per_view[view] = {
+                'scores': eval_scores,
+                'z_scores': z_scores,
+                'embedding_dim': embedding_dim,
+                'num_source_normals': len(source_refined_bank),
+                'num_target_original': len(target_refined_original),
+                'num_target_mixed': num_target_mixed,
+                'memory_vectors': len(source_refined_bank) + len(target_refined_bank),
+                'cal_median': cal_median,
+                'cal_mad': cal_mad,
+            }
+            print(f'memory vectors per view: {view} {per_view[view]["memory_vectors"]}')
+
+        raw_only_metrics = None
+        for fusion_variant, views_used in fusion_variants:
+            fused_scores = np.mean(np.stack([per_view[view]['z_scores'] for view in views_used], axis=0), axis=0)
+            metrics = safe_ranking_metrics(y_eval, fused_scores)
+            if pd.notna(metrics['AUC']) and metrics['AUC'] < 0.5:
+                print(f'WARNING: AUC below 0.5 for {class_name} {fusion_variant}. Check score direction or model failure.')
+            num_views = len(views_used)
+            raw_view_info = per_view['raw']
+            memory_vectors_per_view = raw_view_info['memory_vectors']
+            embedding_dim_per_view = raw_view_info['embedding_dim']
+            relative_distance_cost = (
+                num_views * memory_vectors_per_view * embedding_dim_per_view
+            ) / (beats_reference_memory * 6144)
+            row = {
+                'machine': class_name,
+                'backend': 'efficientat',
+                'model_name': 'mn40_as',
+                'tap_id': 'middle_2',
+                'fusion_variant': fusion_variant,
+                'views_used': '+'.join(views_used),
+                'fusion_method': 'robust_z_mean',
+                'oracle_ablation': True,
+                'source_count': source_count,
+                'hard_K': hard_K,
+                'mix_Ks': 1,
+                'knn_k': 1,
+                'embedding_dim_per_view': embedding_dim_per_view,
+                'num_views': num_views,
+                'num_source_normals': raw_view_info['num_source_normals'],
+                'num_target_original': raw_view_info['num_target_original'],
+                'num_target_mixed': raw_view_info['num_target_mixed'],
+                'num_memory_vectors_per_view': memory_vectors_per_view,
+                'total_memory_vectors_across_views': num_views * memory_vectors_per_view,
+                'relative_distance_cost_vs_beats_layer4_refined': relative_distance_cost,
+                'num_test_normals_eval': int(np.sum(y_eval == 0)),
+                'num_test_anomalies_eval': int(np.sum(y_eval != 0)),
+            }
+            row.update(metrics)
+            efficientat_multiview_rows.append(row)
+            if fusion_variant == 'raw_only':
+                raw_only_metrics = metrics
+                print(f'raw_only pAUC: {metrics["pAUC"]}')
+                print(f'raw_only Recall@5%FPR: {metrics["Recall@5%FPR"]}')
+                tap_ref_path = 'results/efficientat_mn40_tap_sweep_all_machines.csv'
+                if os.path.exists(tap_ref_path):
+                    tap_ref_df = pd.read_csv(tap_ref_path)
+                    tap_ref_df = tap_ref_df[
+                        (tap_ref_df['machine'] == class_name)
+                        & (tap_ref_df['tap_id'] == 'middle_2')
+                        & (tap_ref_df['variant'] == 'efficientat_tap_refined_100src_hard40_mix1')
+                    ]
+                    if len(tap_ref_df) > 0:
+                        ref_row = tap_ref_df.iloc[0]
+                        if abs(metrics['pAUC'] - ref_row['pAUC']) > 0.02 or abs(metrics['Recall@5%FPR'] - ref_row['Recall@5%FPR']) > 0.05:
+                            print(f'WARNING: raw_only differs substantially from previous EfficientAT middle_2 result for {class_name}.')
+            else:
+                print(f'fusion {fusion_variant} pAUC / Recall@5%FPR: {metrics["pAUC"]} / {metrics["Recall@5%FPR"]}')
+                print(f'relative distance cost: {relative_distance_cost}')
+        continue
+
+    if args.efficientat_tap_sweep:
+        if efficientat_setup_error is not None:
+            print(f'EfficientAT tap sweep cannot continue: {efficientat_setup_error}')
+            raise SystemExit(1)
+        tap_specs = selected_efficientat_taps(efficientat_model)
+        if len(tap_specs) == 0:
+            raise ValueError('No EfficientAT tap specs were selected.')
+        for tap_spec in tap_specs:
+            tap_id = tap_spec['tap_id']
+            module_name = tap_spec['module_name']
+            train_payload = load_or_extract_efficientat_tap_features(
+                efficientat_model,
+                efficientat_mel,
+                train_dataset,
+                'train',
+                train_split,
+                class_name,
+                args.efficientat_model_name,
+                tap_spec,
+                efficientat_device,
+            )
+            test_payload = load_or_extract_efficientat_tap_features(
+                efficientat_model,
+                efficientat_mel,
+                test_dataset,
+                'test',
+                eval_split,
+                class_name,
+                args.efficientat_model_name,
+                tap_spec,
+                efficientat_device,
+            )
+            X_train = np.asarray(train_payload['embeddings'], dtype=np.float32)
+            X_test = np.asarray(test_payload['embeddings'], dtype=np.float32)
+            embedding_dim = X_train.shape[1]
+            if embedding_dim > 20000 or embedding_dim < 16:
+                print(f'WARNING: EfficientAT tap embedding dim is unusable ({embedding_dim}) for {class_name} {tap_id}')
+                continue
+            if not np.all(np.isfinite(X_train)) or not np.all(np.isfinite(X_test)):
+                print(f'WARNING: EfficientAT tap embeddings contain NaN/inf for {class_name} {tap_id}')
+                continue
+
+            y_test = np.asarray(test_payload['labels']).astype(int)
+            test_domains = np.asarray(test_payload['domains'])
+            test_is_source = test_domains == 'source'
+            test_files = np.asarray(test_payload['file_paths'])
+            train_domains = np.asarray(train_payload['domains'])
+            train_labels = np.asarray(train_payload['labels']).astype(int)
+
+            source_train_idx = np.where((train_domains == 'source') & (train_labels == 0))[0]
+            target_train_idx = np.where((train_domains == 'target') & (train_labels == 0))[0]
+            if len(source_train_idx) == 0 or len(target_train_idx) == 0:
+                print(f'WARNING: skip {class_name} {tap_id}: missing source or target official normal train clips')
+                continue
+
+            normal_idx = np.where(y_test == 0)[0]
+            source_count_requested = 100
+            hard_K_requested = 40
+            source_count_used = min(source_count_requested, len(source_train_idx))
+            hard_K_used = min(hard_K_requested, len(normal_idx))
+            if len(source_train_idx) < source_count_requested:
+                print(f'WARNING: {class_name} {tap_id} has only {len(source_train_idx)} source normals; using all available.')
+            if len(normal_idx) < hard_K_requested:
+                print(f'WARNING: {class_name} {tap_id} has only {len(normal_idx)} confirmed-normal test clips; using all available as hard normals.')
+
+            beats_reference_row = beats_layer4_reference_by_machine.get(class_name)
+            beats_reference_memory = beats_reference_row['num_memory_vectors'] if beats_reference_row is not None else np.nan
+
+            def make_tap_sweep_row(
+                    variant,
+                    oracle_ablation,
+                    source_count_used_value,
+                    hard_K_used_value,
+                    hard_source_count,
+                    hard_target_count,
+                    mix_Ks,
+                    source_bank_current,
+                    target_original_current,
+                    target_bank_current,
+                    num_target_mixed,
+                    eval_mask,
+            ):
+                y_eval = y_test[eval_mask]
+                X_eval = X_test[eval_mask]
+                details = genrep_domain_normalized_details(
+                    source_bank_current,
+                    target_bank_current,
+                    X_eval,
+                    knn_k=1,
+                )
+                scores = details['scores']
+                row = {
+                    'machine': class_name,
+                    'backend': 'efficientat',
+                    'model_name': args.efficientat_model_name,
+                    'tap_id': tap_id,
+                    'module_name': module_name,
+                    'tap_pooling': 'gap',
+                    'variant': variant,
+                    'oracle_ablation': oracle_ablation,
+                    'source_count_used': source_count_used_value,
+                    'official_target_count': len(target_train_idx),
+                    'hard_K_used': hard_K_used_value,
+                    'hard_source_count': hard_source_count,
+                    'hard_target_count': hard_target_count,
+                    'mix_Ks': mix_Ks,
+                    'knn_k': 1,
+                    'embedding_dim': embedding_dim,
+                    'num_source_normals': len(source_bank_current),
+                    'num_target_original': len(target_original_current),
+                    'num_target_mixed': num_target_mixed,
+                    'num_memory_vectors': len(source_bank_current) + len(target_bank_current),
+                    'relative_memory_cost_vs_beats_layer4_refined': np.nan,
+                    'relative_distance_cost_vs_beats_layer4_refined': np.nan,
+                    'num_test_normals_eval': int(np.sum(y_eval == 0)),
+                    'num_test_anomalies_eval': int(np.sum(y_eval != 0)),
+                }
+                if pd.notna(beats_reference_memory) and beats_reference_memory > 0:
+                    row['relative_memory_cost_vs_beats_layer4_refined'] = row['num_memory_vectors'] / beats_reference_memory
+                    row['relative_distance_cost_vs_beats_layer4_refined'] = (
+                        row['num_memory_vectors'] * embedding_dim
+                    ) / (beats_reference_memory * 6144)
+                row.update(safe_ranking_metrics(y_eval, scores))
+                if pd.notna(row['AUC']) and row['AUC'] < 0.5:
+                    print(f'WARNING: AUC below 0.5 for {class_name} {tap_id} {variant}. Check score direction or model failure.')
+                return row, details
+
+            source_full_bank = X_train[source_train_idx]
+            target_official_bank = X_train[target_train_idx]
+            baseline_eval_mask = np.ones(len(y_test), dtype=bool)
+            baseline_row, _ = make_tap_sweep_row(
+                'efficientat_tap_baseline_full',
+                False,
+                len(source_train_idx),
+                0,
+                0,
+                0,
+                0,
+                source_full_bank,
+                target_official_bank,
+                target_official_bank,
+                0,
+                baseline_eval_mask,
+            )
+
+            rng = np.random.default_rng(args.random_seed)
+            sampled_source_idx = rng.permutation(source_train_idx)[:source_count_used]
+            source_small_bank = X_train[sampled_source_idx]
+            hard_rank_details = genrep_domain_normalized_details(
+                source_small_bank,
+                target_official_bank,
+                X_test,
+                knn_k=1,
+            )
+            hard_scores = hard_rank_details['scores']
+            hard_order = normal_idx[np.argsort(-hard_scores[normal_idx])]
+            selected_hard_idx = hard_order[:hard_K_used]
+            hard_source_idx = selected_hard_idx[test_is_source[selected_hard_idx]]
+            hard_target_idx = selected_hard_idx[~test_is_source[selected_hard_idx]]
+
+            for rank, test_idx in enumerate(selected_hard_idx, start=1):
+                domain = test_domains[test_idx]
+                efficientat_tap_hard_rows.append({
+                    'machine': class_name,
+                    'tap_id': tap_id,
+                    'module_name': module_name,
+                    'rank': rank,
+                    'file_path': test_files[test_idx],
+                    'section_id': section_id_from_file(test_files[test_idx]),
+                    'domain': domain,
+                    'score': hard_scores[test_idx],
+                    'bank_type': domain,
+                    'excluded_from_eval': True,
+                })
+
+            source_refined_parts = [source_small_bank]
+            target_refined_parts = [target_official_bank]
+            if len(hard_source_idx) > 0:
+                source_refined_parts.append(X_test[hard_source_idx])
+            if len(hard_target_idx) > 0:
+                target_refined_parts.append(X_test[hard_target_idx])
+            source_refined_bank = np.concatenate(source_refined_parts, axis=0)
+            target_refined_original = np.concatenate(target_refined_parts, axis=0)
+            target_refined_bank, num_target_mixed = add_efficientat_mixed_target_features(
+                source_refined_bank,
+                target_refined_original,
+                1,
+            )
+            refined_eval_mask = np.ones(len(y_test), dtype=bool)
+            refined_eval_mask[selected_hard_idx] = False
+            refined_row, _ = make_tap_sweep_row(
+                'efficientat_tap_refined_100src_hard40_mix1',
+                True,
+                source_count_used,
+                hard_K_used,
+                len(hard_source_idx),
+                len(hard_target_idx),
+                1,
+                source_refined_bank,
+                target_refined_original,
+                target_refined_bank,
+                num_target_mixed,
+                refined_eval_mask,
+            )
+            efficientat_tap_sweep_rows.extend([baseline_row, refined_row])
+
+            print(f'\nEfficientAT tap sweep sanity: {class_name}')
+            print(f'tap_id: {tap_id}')
+            print(f'module_name: {module_name}')
+            print(f'embedding_dim: {embedding_dim}')
+            print(f'machine: {class_name}')
+            print(f'memory vectors: {refined_row["num_memory_vectors"]}')
+            print(f'pAUC baseline/refined: {baseline_row["pAUC"]} / {refined_row["pAUC"]}')
+            print(f'Recall@5%FPR baseline/refined: {baseline_row["Recall@5%FPR"]} / {refined_row["Recall@5%FPR"]}')
+            print(f'relative distance cost: {refined_row["relative_distance_cost_vs_beats_layer4_refined"]}')
+
+        continue
 
     if args.efficientat_refined_comparison:
         if efficientat_setup_error is not None:
@@ -4406,6 +5431,208 @@ for class_name in machine_names:
             encoding='utf-8', index=False, header=False)
         results_dec_best.to_csv(sub_path_mb + '/decision_result_' + class_name + '_section_00' + '_test.csv',
             encoding='utf-8', index=False, header=False)
+
+if args.efficientat_multiview_sweep:
+    os.makedirs('results', exist_ok=True)
+    result_columns = [
+        'machine',
+        'backend',
+        'model_name',
+        'tap_id',
+        'views_used',
+        'fusion_method',
+        'oracle_ablation',
+        'source_count',
+        'hard_K',
+        'mix_Ks',
+        'knn_k',
+        'embedding_dim_per_view',
+        'num_views',
+        'num_source_normals',
+        'num_target_original',
+        'num_target_mixed',
+        'num_memory_vectors_per_view',
+        'total_memory_vectors_across_views',
+        'relative_distance_cost_vs_beats_layer4_refined',
+        'num_test_normals_eval',
+        'num_test_anomalies_eval',
+        'AUC',
+        'pAUC',
+        'Recall@1%FPR',
+        'Recall@5%FPR',
+        'Recall@10%FPR',
+        'FPR@90%Recall',
+        'FPR@95%Recall',
+        'score_gap',
+        'standardized_gap',
+    ]
+    results_df = pd.DataFrame(efficientat_multiview_rows)
+    if len(results_df) == 0:
+        raise ValueError('No machine rows were produced for --efficientat_multiview_sweep')
+    for col in result_columns:
+        if col not in results_df.columns:
+            results_df[col] = pd.NA
+    output_df = results_df[result_columns]
+
+    hard_columns = [
+        'machine',
+        'rank',
+        'file_path',
+        'section_id',
+        'domain',
+        'raw_score',
+        'bank_type',
+        'excluded_from_eval',
+    ]
+    hard_df = pd.DataFrame(efficientat_multiview_hard_rows)
+    hard_df = hard_df[hard_columns] if len(hard_df) > 0 else pd.DataFrame(columns=hard_columns)
+
+    summary_rows = []
+    for fusion_variant, group_df in results_df.groupby('fusion_variant', sort=False):
+        summary_rows.append({
+            'fusion_variant': fusion_variant,
+            'views_used': group_df['views_used'].iloc[0],
+            'fusion_method': group_df['fusion_method'].iloc[0],
+            'macro_AUC': pd.to_numeric(group_df['AUC'], errors='coerce').mean(),
+            'macro_pAUC': pd.to_numeric(group_df['pAUC'], errors='coerce').mean(),
+            'macro_Recall@5%FPR': pd.to_numeric(group_df['Recall@5%FPR'], errors='coerce').mean(),
+            'macro_memory_vectors_total': pd.to_numeric(group_df['total_memory_vectors_across_views'], errors='coerce').mean(),
+            'macro_relative_distance_cost_vs_beats': pd.to_numeric(group_df['relative_distance_cost_vs_beats_layer4_refined'], errors='coerce').mean(),
+        })
+    summary_df = pd.DataFrame(summary_rows)
+
+    output_path = 'results/efficientat_mn40_middle2_multiview_sweep.csv'
+    hard_path = 'results/efficientat_mn40_middle2_multiview_hard_normals.csv'
+    summary_path = 'results/efficientat_mn40_middle2_multiview_summary.csv'
+    output_df.to_csv(output_path, index=False)
+    hard_df.to_csv(hard_path, index=False)
+    summary_df.to_csv(summary_path, index=False)
+
+    print('\nEfficientAT mn40 middle_2 multiview sweep')
+    print(output_df.to_string(index=False))
+    print('\nEfficientAT mn40 middle_2 multiview macro summary')
+    print(summary_df.to_string(index=False))
+    print(f"Save EfficientAT multiview sweep to {output_path}")
+    print(f"Save EfficientAT multiview hard-normal details to {hard_path}")
+    print(f"Save EfficientAT multiview summary to {summary_path}")
+    print(f"Save log to {save_dir}")
+    raise SystemExit
+
+if args.efficientat_tap_sweep:
+    os.makedirs('results', exist_ok=True)
+    result_columns = [
+        'machine',
+        'backend',
+        'model_name',
+        'tap_id',
+        'module_name',
+        'tap_pooling',
+        'variant',
+        'oracle_ablation',
+        'source_count_used',
+        'official_target_count',
+        'hard_K_used',
+        'hard_source_count',
+        'hard_target_count',
+        'mix_Ks',
+        'knn_k',
+        'embedding_dim',
+        'num_source_normals',
+        'num_target_original',
+        'num_target_mixed',
+        'num_memory_vectors',
+        'relative_memory_cost_vs_beats_layer4_refined',
+        'relative_distance_cost_vs_beats_layer4_refined',
+        'num_test_normals_eval',
+        'num_test_anomalies_eval',
+        'AUC',
+        'pAUC',
+        'Recall@1%FPR',
+        'Recall@5%FPR',
+        'Recall@10%FPR',
+        'FPR@90%Recall',
+        'FPR@95%Recall',
+        'score_gap',
+        'standardized_gap',
+    ]
+    results_df = pd.DataFrame(efficientat_tap_sweep_rows)
+    if len(results_df) == 0:
+        raise ValueError('No machine rows were produced for --efficientat_tap_sweep')
+    for col in result_columns:
+        if col not in results_df.columns:
+            results_df[col] = pd.NA
+    results_df = results_df[result_columns]
+
+    hard_columns = [
+        'machine',
+        'tap_id',
+        'module_name',
+        'rank',
+        'file_path',
+        'section_id',
+        'domain',
+        'score',
+        'bank_type',
+        'excluded_from_eval',
+    ]
+    hard_df = pd.DataFrame(efficientat_tap_hard_rows)
+    hard_df = hard_df[hard_columns] if len(hard_df) > 0 else pd.DataFrame(columns=hard_columns)
+
+    summary_rows = []
+    for (tap_id, module_name, embedding_dim, variant), group_df in results_df.groupby(
+            ['tap_id', 'module_name', 'embedding_dim', 'variant'],
+            sort=False,
+    ):
+        summary_rows.append({
+            'tap_id': tap_id,
+            'module_name': module_name,
+            'embedding_dim': embedding_dim,
+            'variant': variant,
+            'macro_AUC': pd.to_numeric(group_df['AUC'], errors='coerce').mean(),
+            'macro_pAUC': pd.to_numeric(group_df['pAUC'], errors='coerce').mean(),
+            'macro_Recall@5%FPR': pd.to_numeric(group_df['Recall@5%FPR'], errors='coerce').mean(),
+            'macro_memory_vectors': pd.to_numeric(group_df['num_memory_vectors'], errors='coerce').mean(),
+            'macro_relative_distance_cost_vs_beats': pd.to_numeric(group_df['relative_distance_cost_vs_beats_layer4_refined'], errors='coerce').mean(),
+        })
+    summary_df = pd.DataFrame(summary_rows)
+    refined_summary = summary_df[summary_df['variant'] == 'efficientat_tap_refined_100src_hard40_mix1'].copy()
+    best_tap_by_macro_pauc = pd.NA
+    best_tap_by_macro_recall5 = pd.NA
+    best_efficiency_tap = pd.NA
+    if len(refined_summary) > 0:
+        best_pauc_row = refined_summary.sort_values(['macro_pAUC', 'macro_Recall@5%FPR'], ascending=[False, False]).iloc[0]
+        best_recall_row = refined_summary.sort_values(['macro_Recall@5%FPR', 'macro_pAUC'], ascending=[False, False]).iloc[0]
+        best_tap_by_macro_pauc = best_pauc_row['tap_id']
+        best_tap_by_macro_recall5 = best_recall_row['tap_id']
+        within = refined_summary[refined_summary['macro_pAUC'] >= best_pauc_row['macro_pAUC'] - 0.03]
+        if len(within) > 0:
+            best_efficiency_tap = within.sort_values(
+                ['macro_relative_distance_cost_vs_beats', 'macro_pAUC'],
+                ascending=[True, False],
+            ).iloc[0]['tap_id']
+    summary_df['best_tap_by_macro_pAUC'] = best_tap_by_macro_pauc
+    summary_df['best_tap_by_macro_Recall@5%FPR'] = best_tap_by_macro_recall5
+    summary_df['best_efficiency_tap_within_0.03_pAUC_of_best'] = best_efficiency_tap
+
+    output_path = 'results/efficientat_mn40_tap_sweep_all_machines.csv'
+    hard_path = 'results/efficientat_mn40_tap_sweep_hard_normals.csv'
+    summary_path = 'results/efficientat_mn40_tap_sweep_summary.csv'
+    results_df.to_csv(output_path, index=False)
+    hard_df.to_csv(hard_path, index=False)
+    summary_df.to_csv(summary_path, index=False)
+
+    print('\nEfficientAT mn40 tap sweep')
+    print(results_df.to_string(index=False))
+    print('\nEfficientAT mn40 tap sweep macro summary')
+    print(summary_df.to_string(index=False))
+    print(f"best_tap_by_macro_pAUC: {best_tap_by_macro_pauc}")
+    print(f"best_tap_by_macro_Recall@5%FPR: {best_tap_by_macro_recall5}")
+    print(f"best_efficiency_tap_within_0.03_pAUC_of_best: {best_efficiency_tap}")
+    print(f"Save EfficientAT tap sweep to {output_path}")
+    print(f"Save EfficientAT tap hard-normal details to {hard_path}")
+    print(f"Save EfficientAT tap summary to {summary_path}")
+    print(f"Save log to {save_dir}")
+    raise SystemExit
 
 if args.efficientat_refined_comparison:
     os.makedirs('results', exist_ok=True)
