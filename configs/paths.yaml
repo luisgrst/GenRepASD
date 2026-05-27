@@ -1,0 +1,3 @@
+dataset_root: ../database/dcase2023t2/data/dcase2023t2
+results_root: results/refactor_check
+cache_root: artifacts/features

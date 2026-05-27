@@ -1,0 +1,19 @@
+experiment: all_machines_best_refined
+dataset: dcase2023
+seed: 0
+train_split: add
+features:
+  backend: beats
+  layer: 4
+  pooling: temporal
+memory:
+  source_count: 100
+  target_count: official
+  hard_k: 40
+  hard_selection: oracle_top_normal
+  mix_ks: 1
+scoring:
+  method: domain_knn
+  knn_k: 1
+outputs:
+  dir: results/refactor_check/all_machines_best_refined

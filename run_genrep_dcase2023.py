@@ -1,3 +1,5 @@
+"""legacy experiment script; use scripts/run_experiment.py for maintained experiments"""
+
 import pickle
 import os
 import re

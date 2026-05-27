@@ -1,0 +1,2 @@
+machine,variant,backend,layer_or_tap,oracle_ablation,source_count_used,hard_K_used,mix_Ks,knn_k,embedding_dim,num_memory_vectors,AUC,pAUC,Recall@1%FPR,Recall@5%FPR,Recall@10%FPR,FPR@90%Recall,FPR@95%Recall,score_gap,standardized_gap
+grinder,all_machines_best_refined,beats,4,True,137,40,1,1,6144,147,0.7628511839038155,0.5819692772601359,0.03508771929824561,0.21052631578947367,0.3333333333333333,0.6433566433566433,0.7062937062937062,0.26551592581422634,0.8281180428487631

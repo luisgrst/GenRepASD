@@ -1,0 +1,17 @@
+experiment: hard_normal_oracle
+dataset: dcase2023
+seed: 0
+features:
+  backend: efficientat
+  model_name: mn40_as
+  tap_id: final_default
+memory:
+  source_count_grid: [100]
+  hard_k_grid: [40]
+  mix_ks: 1
+scoring:
+  method: domain_knn
+  knn_k: 1
+outputs:
+  dir: results/refactor_check/hard_normal_oracle_efficientat
+

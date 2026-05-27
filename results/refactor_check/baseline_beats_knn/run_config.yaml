@@ -1,0 +1,17 @@
+experiment: baseline_beats_knn
+dataset: dcase2023
+seed: 0
+train_split: add
+features:
+  backend: beats
+  layer: 4
+  pooling: temporal
+memory:
+  source_count: all
+  hard_k: 0
+  mix_ks: 0
+scoring:
+  method: domain_knn
+  knn_k: 1
+outputs:
+  dir: results/refactor_check/baseline_beats_knn

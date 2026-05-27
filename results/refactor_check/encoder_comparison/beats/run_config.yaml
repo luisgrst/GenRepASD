@@ -1,0 +1,23 @@
+experiment: encoder_comparison_beats
+dataset: dcase2023
+seed: 0
+encoders:
+- backend: beats
+  layer: 4
+- backend: yamnet
+  pooling: mean_frame
+- backend: efficientat
+  model_name: mn40_as
+  tap_id: final_default
+memory:
+  source_count: 100
+  hard_k: 40
+  mix_ks: 1
+scoring:
+  method: domain_knn
+  knn_k: 1
+outputs:
+  dir: results/refactor_check/encoder_comparison
+features:
+  backend: beats
+  layer: 4
