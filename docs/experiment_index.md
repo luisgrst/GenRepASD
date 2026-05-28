@@ -7,6 +7,13 @@ Expected output: `results/refactor_check/baseline_beats_knn/metrics.csv`
 Key previous result: baseline reference from legacy script.
 Oracle/deployable: deployable.
 
+## dcase2020_full_knn_genrep_baseline
+Purpose: DCASE2020 single-domain GenRep baseline using all train normals per machine ID as the kNN memory bank.
+Main config: `configs/experiments/dcase2020_full_knn_genrep_baseline.yaml`
+Expected output: `results/refactor_check/dcase2020_full_knn_genrep_baseline/metrics.csv`
+Key previous result: `full_train_knn` rows inside DCASE2020 hard-normal outputs.
+Oracle/deployable: deployable.
+
 ## representation_audit
 Purpose: BEATs layers 3-6 representation separability check with kNN and linear probe diagnostic.
 Main config: `configs/experiments/representation_audit.yaml`
@@ -48,4 +55,3 @@ Main config: `configs/experiments/efficientat_tap_sweep.yaml`
 Expected output: `results/refactor_check/efficientat_tap_sweep/metrics.csv`
 Key previous result: middle_2 outperforming final-default.
 Oracle/deployable: oracle ablation.
-

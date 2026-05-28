@@ -6,7 +6,7 @@ features:
   layer: 5
 memory:
   source_count_grid: [100]
-  hard_k_grid: [40]
+  hard_k_grid: [5, 10, 20, 40]
   mix_ks: 1
 scoring:
   method: domain_knn

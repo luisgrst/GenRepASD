@@ -1,0 +1,10 @@
+dataset,machine_scope,variant,oracle_ablation,AUC,pAUC,Recall@1%FPR,Recall@5%FPR,memory_vectors,notes
+dcase2020,all machines,full_train_knn,False,0.7999468307990945,0.6529497841324676,0.21457441210204173,0.3860552903936622,874.7391304347826,"Single-domain normal-training ASD; contextual, not leaderboard-equivalent to DCASE2023."
+dcase2020,all machines,seed100_hard20,False,0.7523458202864396,0.632746490752965,0.16897099735202578,0.3342116643849836,120.0,"Single-domain normal-training ASD; contextual, not leaderboard-equivalent to DCASE2023."
+dcase2020,all machines,seed100_hard40,False,0.7592739813675695,0.6426190140490712,0.1829127023318578,0.3571796966722873,140.0,"Single-domain normal-training ASD; contextual, not leaderboard-equivalent to DCASE2023."
+dcase2020,all machines,seed100_hard80,False,0.76991897368125,0.6501423165460992,0.1929508440140262,0.37610795822179555,180.0,"Single-domain normal-training ASD; contextual, not leaderboard-equivalent to DCASE2023."
+dcase2020,all machines,seed100_knn,False,0.74176454311093,0.604682439316481,0.12986256807673657,0.26468048130879046,100.0,"Single-domain normal-training ASD; contextual, not leaderboard-equivalent to DCASE2023."
+dcase2020,all machines,seed10_hard20,False,0.7068639720649195,0.6068832558135064,0.15525141714051496,0.2777655388476796,30.0,"Single-domain normal-training ASD; contextual, not leaderboard-equivalent to DCASE2023."
+dcase2020,all machines,seed10_hard40,False,0.7195381375424076,0.620148533833373,0.16145860098324705,0.30347206249859576,50.0,"Single-domain normal-training ASD; contextual, not leaderboard-equivalent to DCASE2023."
+dcase2020,all machines,seed10_hard80,False,0.7292774486600543,0.6274189983457392,0.1757777605149602,0.32749881194393027,90.0,"Single-domain normal-training ASD; contextual, not leaderboard-equivalent to DCASE2023."
+dcase2020,all machines,seed10_knn,False,0.6639653109348153,0.559719070157765,0.07866928826047903,0.17429002691506887,10.0,"Single-domain normal-training ASD; contextual, not leaderboard-equivalent to DCASE2023."

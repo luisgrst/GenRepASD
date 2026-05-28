@@ -3,6 +3,7 @@ from __future__ import annotations
 from . import (
     all_machines_best_refined,
     baseline_beats_knn,
+    dcase2020_single_domain,
     efficientat_tap_sweep,
     encoder_comparison,
     hard_normal_oracle,
@@ -13,6 +14,11 @@ from . import (
 
 REGISTRY = {
     "baseline_beats_knn": baseline_beats_knn.run,
+    "dcase2020_full_knn_genrep_baseline": dcase2020_single_domain.run,
+    "dcase2020_toycar_scout": lambda cfg: _run_dcase2020_scout(cfg),
+    "dcase2020_toycar_beats_hardnormals": lambda cfg: _run_dcase2020_beats_hardnormals(cfg),
+    "dcase2020_all_machines_scout": lambda cfg: _run_dcase2020_all_scout(cfg),
+    "dcase2020_all_machines_beats_hardnormals": lambda cfg: _run_dcase2020_all_beats_hardnormals(cfg),
     "representation_audit": representation_audit.run,
     "hard_normal_oracle": hard_normal_oracle.run,
     "all_machines_best_refined": all_machines_best_refined.run,
@@ -22,8 +28,55 @@ REGISTRY = {
 }
 
 
+def _run_dcase2020_scout(cfg: dict):
+    from . import dcase2020_toycar
+
+    return dcase2020_toycar.run_scout(
+        cfg.get("dcase2020_root", "../data/dcase2020"),
+        machine_types=["ToyCar"],
+        output_prefix="dcase2020_toycar",
+    )
+
+
+def _run_dcase2020_beats_hardnormals(cfg: dict):
+    from . import dcase2020_toycar
+
+    return dcase2020_toycar.run_beats_hardnormals(
+        cfg.get("dcase2020_root", "../data/dcase2020"),
+        cfg.get("pretrained_model_dir", "../pretrained/beats"),
+        seed=int(cfg.get("seed", 0)),
+        batch_size=int(cfg.get("batch_size", 32)),
+        smoke_test=bool(cfg.get("smoke_test", False)),
+        machine_types=["ToyCar"],
+        output_prefix="dcase2020_toycar",
+    )
+
+
+def _run_dcase2020_all_scout(cfg: dict):
+    from . import dcase2020_toycar
+
+    return dcase2020_toycar.run_scout(
+        cfg.get("dcase2020_root", "../data/dcase2020"),
+        machine_types=None,
+        output_prefix="dcase2020_all_machines",
+    )
+
+
+def _run_dcase2020_all_beats_hardnormals(cfg: dict):
+    from . import dcase2020_toycar
+
+    return dcase2020_toycar.run_beats_hardnormals(
+        cfg.get("dcase2020_root", "../data/dcase2020"),
+        cfg.get("pretrained_model_dir", "../pretrained/beats"),
+        seed=int(cfg.get("seed", 0)),
+        batch_size=int(cfg.get("batch_size", 32)),
+        smoke_test=bool(cfg.get("smoke_test", False)),
+        machine_types=None,
+        output_prefix="dcase2020_all_machines",
+    )
+
+
 def get_experiment(name: str):
     if name not in REGISTRY:
         raise KeyError(f"Unknown experiment: {name}")
     return REGISTRY[name]
-

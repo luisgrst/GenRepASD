@@ -1,6 +1,7 @@
 import os
 import re
 import glob
+from pathlib import Path
 import numpy as np
 import pandas as pd
 
@@ -40,8 +41,10 @@ def get_attributes(file_list):
     attrs = []
     machines = []
     for idx, ext_id in enumerate(file_list):
-        machine = ext_id.split('/')[-3]
-        file = ext_id.split('/')[-1]
+        path = Path(ext_id)
+        parts = path.parts
+        machine = parts[-3]
+        file = path.name
         section_id = re.findall('id_[0-9][0-9]', file)[0].split('_')[-1]
         machine_id = machine + '_' + section_id
         attrs.append(machine_id)

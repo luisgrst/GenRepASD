@@ -91,8 +91,73 @@ parser.add_argument('--efficientat_tap_dry_run', action="store_true", default=Fa
 parser.add_argument('--efficientat_tap_sweep', action="store_true", default=False, help='Run EfficientAT selected-tap refined-memory sweep across all DCASE2023 eval machines')
 parser.add_argument('--efficientat_multiview_sweep', action="store_true", default=False, help='Run deterministic multiview score fusion for EfficientAT mn40_as middle_2')
 parser.add_argument('--random_seed', type=int, default=0, help='Random seed for deterministic ablations')
+parser.add_argument('--dcase2020_root', type=str, default='../data/dcase2020', help='DCASE2020 dataset root')
+parser.add_argument('--dcase2020_toycar_scout', action="store_true", default=False, help='Scout local DCASE2020 ToyCar files')
+parser.add_argument('--dcase2020_toycar_smoke_test', action="store_true", default=False, help='Run one-ID DCASE2020 ToyCar BEATs hard-normal smoke test')
+parser.add_argument('--dcase2020_toycar_beats_hardnormals', action="store_true", default=False, help='Run DCASE2020 ToyCar BEATs baseline and normal-only hard-normal variants')
+parser.add_argument('--dcase2020_all_machines_scout', action="store_true", default=False, help='Scout local DCASE2020 files for all machine types')
+parser.add_argument('--dcase2020_all_machines_smoke_test', action="store_true", default=False, help='Run one-ID DCASE2020 all-machines smoke test')
+parser.add_argument('--dcase2020_all_machines_beats_hardnormals', action="store_true", default=False, help='Run DCASE2020 all-machine BEATs baseline and normal-only hard-normal variants')
 
 args = parser.parse_args()
+if (
+    args.dcase2020_toycar_scout
+    or args.dcase2020_toycar_smoke_test
+    or args.dcase2020_toycar_beats_hardnormals
+    or args.dcase2020_all_machines_scout
+    or args.dcase2020_all_machines_smoke_test
+    or args.dcase2020_all_machines_beats_hardnormals
+):
+    _src_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "src")
+    if _src_dir not in sys.path:
+        sys.path.insert(0, _src_dir)
+    from asd.experiments.dcase2020_toycar import run_beats_hardnormals, run_scout
+
+    if args.dcase2020_toycar_scout:
+        run_scout(args.dcase2020_root, machine_types=["ToyCar"], output_prefix="dcase2020_toycar")
+    if args.dcase2020_toycar_smoke_test:
+        run_beats_hardnormals(
+            args.dcase2020_root,
+            args.pretrained_model_dir,
+            seed=args.random_seed,
+            batch_size=args.batch_size,
+            smoke_test=True,
+            machine_types=["ToyCar"],
+            output_prefix="dcase2020_toycar",
+        )
+    if args.dcase2020_toycar_beats_hardnormals:
+        run_beats_hardnormals(
+            args.dcase2020_root,
+            args.pretrained_model_dir,
+            seed=args.random_seed,
+            batch_size=args.batch_size,
+            smoke_test=False,
+            machine_types=["ToyCar"],
+            output_prefix="dcase2020_toycar",
+        )
+    if args.dcase2020_all_machines_scout:
+        run_scout(args.dcase2020_root, machine_types=None, output_prefix="dcase2020_all_machines")
+    if args.dcase2020_all_machines_smoke_test:
+        run_beats_hardnormals(
+            args.dcase2020_root,
+            args.pretrained_model_dir,
+            seed=args.random_seed,
+            batch_size=args.batch_size,
+            smoke_test=True,
+            machine_types=None,
+            output_prefix="dcase2020_all_machines",
+        )
+    if args.dcase2020_all_machines_beats_hardnormals:
+        run_beats_hardnormals(
+            args.dcase2020_root,
+            args.pretrained_model_dir,
+            seed=args.random_seed,
+            batch_size=args.batch_size,
+            smoke_test=False,
+            machine_types=None,
+            output_prefix="dcase2020_all_machines",
+        )
+    raise SystemExit(0)
 if args.frame_level_comparison:
     args.model_name = 'beats_ft1'
     args.top_k = 1

@@ -1,0 +1,5 @@
+experiment: dcase2020_all_machines_scout
+seed: 0
+dcase2020_root: ../data/dcase2020
+outputs:
+  dir: results
