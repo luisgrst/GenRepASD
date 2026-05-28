@@ -1,0 +1,10 @@
+usage: run_experiment.py [-h] --config CONFIG [--smoke-test]
+                         [--machine MACHINE] [--no-cache] [--overwrite]
+
+options:
+  -h, --help         show this help message and exit
+  --config CONFIG
+  --smoke-test
+  --machine MACHINE
+  --no-cache
+  --overwrite

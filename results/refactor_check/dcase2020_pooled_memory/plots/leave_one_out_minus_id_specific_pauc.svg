@@ -1,0 +1,185 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="1282" viewBox="0 0 1120 1282">
+<rect width="100%" height="100%" fill="white"/>
+<text x="260" y="24" font-family="Arial" font-size="18" font-weight="700">Leave-one-ID-out minus ID-specific pAUC@0.1</text>
+<line x1="670.0" y1="34" x2="670.0" y2="1248" stroke="#444"/>
+<text x="252" y="59" text-anchor="end" font-family="Arial" font-size="10">ToyCar hard 10%</text>
+<line x1="670.0" y1="55.0" x2="579.0" y2="55.0" stroke="#E15759" stroke-width="8"/>
+<text x="574.0" y="59" text-anchor="end" font-family="Arial" font-size="10">-0.040</text>
+<text x="252" y="79" text-anchor="end" font-family="Arial" font-size="10">ToyCar hybrid 10%</text>
+<line x1="670.0" y1="75.0" x2="416.8" y2="75.0" stroke="#E15759" stroke-width="8"/>
+<text x="411.8" y="79" text-anchor="end" font-family="Arial" font-size="10">-0.111</text>
+<text x="252" y="99" text-anchor="end" font-family="Arial" font-size="10">ToyCar medoid 10%</text>
+<line x1="670.0" y1="95.0" x2="404.3" y2="95.0" stroke="#E15759" stroke-width="8"/>
+<text x="399.3" y="99" text-anchor="end" font-family="Arial" font-size="10">-0.117</text>
+<text x="252" y="119" text-anchor="end" font-family="Arial" font-size="10">ToyConveyor hard 10%</text>
+<line x1="670.0" y1="115.0" x2="585.2" y2="115.0" stroke="#E15759" stroke-width="8"/>
+<text x="580.2" y="119" text-anchor="end" font-family="Arial" font-size="10">-0.037</text>
+<text x="252" y="139" text-anchor="end" font-family="Arial" font-size="10">ToyConveyor hybrid 10%</text>
+<line x1="670.0" y1="135.0" x2="445.3" y2="135.0" stroke="#E15759" stroke-width="8"/>
+<text x="440.3" y="139" text-anchor="end" font-family="Arial" font-size="10">-0.099</text>
+<text x="252" y="159" text-anchor="end" font-family="Arial" font-size="10">ToyConveyor medoid 10%</text>
+<line x1="670.0" y1="155.0" x2="464.3" y2="155.0" stroke="#E15759" stroke-width="8"/>
+<text x="459.3" y="159" text-anchor="end" font-family="Arial" font-size="10">-0.090</text>
+<text x="252" y="179" text-anchor="end" font-family="Arial" font-size="10">fan hard 10%</text>
+<line x1="670.0" y1="175.0" x2="492.6" y2="175.0" stroke="#E15759" stroke-width="8"/>
+<text x="487.6" y="179" text-anchor="end" font-family="Arial" font-size="10">-0.078</text>
+<text x="252" y="199" text-anchor="end" font-family="Arial" font-size="10">fan hybrid 10%</text>
+<line x1="670.0" y1="195.0" x2="510.9" y2="195.0" stroke="#E15759" stroke-width="8"/>
+<text x="505.9" y="199" text-anchor="end" font-family="Arial" font-size="10">-0.070</text>
+<text x="252" y="219" text-anchor="end" font-family="Arial" font-size="10">fan medoid 10%</text>
+<line x1="670.0" y1="215.0" x2="509.1" y2="215.0" stroke="#E15759" stroke-width="8"/>
+<text x="504.1" y="219" text-anchor="end" font-family="Arial" font-size="10">-0.071</text>
+<text x="252" y="239" text-anchor="end" font-family="Arial" font-size="10">pump hard 10%</text>
+<line x1="670.0" y1="235.0" x2="386.0" y2="235.0" stroke="#E15759" stroke-width="8"/>
+<text x="381.0" y="239" text-anchor="end" font-family="Arial" font-size="10">-0.125</text>
+<text x="252" y="259" text-anchor="end" font-family="Arial" font-size="10">pump hybrid 10%</text>
+<line x1="670.0" y1="255.0" x2="369.2" y2="255.0" stroke="#E15759" stroke-width="8"/>
+<text x="364.2" y="259" text-anchor="end" font-family="Arial" font-size="10">-0.132</text>
+<text x="252" y="279" text-anchor="end" font-family="Arial" font-size="10">pump medoid 10%</text>
+<line x1="670.0" y1="275.0" x2="375.3" y2="275.0" stroke="#E15759" stroke-width="8"/>
+<text x="370.3" y="279" text-anchor="end" font-family="Arial" font-size="10">-0.129</text>
+<text x="252" y="299" text-anchor="end" font-family="Arial" font-size="10">slider hard 10%</text>
+<line x1="670.0" y1="295.0" x2="634.5" y2="295.0" stroke="#E15759" stroke-width="8"/>
+<text x="629.5" y="299" text-anchor="end" font-family="Arial" font-size="10">-0.016</text>
+<text x="252" y="319" text-anchor="end" font-family="Arial" font-size="10">slider hybrid 10%</text>
+<line x1="670.0" y1="315.0" x2="586.0" y2="315.0" stroke="#E15759" stroke-width="8"/>
+<text x="581.0" y="319" text-anchor="end" font-family="Arial" font-size="10">-0.037</text>
+<text x="252" y="339" text-anchor="end" font-family="Arial" font-size="10">slider medoid 10%</text>
+<line x1="670.0" y1="335.0" x2="576.5" y2="335.0" stroke="#E15759" stroke-width="8"/>
+<text x="571.5" y="339" text-anchor="end" font-family="Arial" font-size="10">-0.041</text>
+<text x="252" y="359" text-anchor="end" font-family="Arial" font-size="10">valve hard 10%</text>
+<line x1="670.0" y1="355.0" x2="655.4" y2="355.0" stroke="#E15759" stroke-width="8"/>
+<text x="650.4" y="359" text-anchor="end" font-family="Arial" font-size="10">-0.006</text>
+<text x="252" y="379" text-anchor="end" font-family="Arial" font-size="10">valve hybrid 10%</text>
+<line x1="670.0" y1="375.0" x2="645.4" y2="375.0" stroke="#E15759" stroke-width="8"/>
+<text x="640.4" y="379" text-anchor="end" font-family="Arial" font-size="10">-0.011</text>
+<text x="252" y="399" text-anchor="end" font-family="Arial" font-size="10">valve medoid 10%</text>
+<line x1="670.0" y1="395.0" x2="645.9" y2="395.0" stroke="#E15759" stroke-width="8"/>
+<text x="640.9" y="399" text-anchor="end" font-family="Arial" font-size="10">-0.011</text>
+<text x="252" y="419" text-anchor="end" font-family="Arial" font-size="10">ToyCar hard 25%</text>
+<line x1="670.0" y1="415.0" x2="469.7" y2="415.0" stroke="#E15759" stroke-width="8"/>
+<text x="464.7" y="419" text-anchor="end" font-family="Arial" font-size="10">-0.088</text>
+<text x="252" y="439" text-anchor="end" font-family="Arial" font-size="10">ToyCar hybrid 25%</text>
+<line x1="670.0" y1="435.0" x2="418.2" y2="435.0" stroke="#E15759" stroke-width="8"/>
+<text x="413.2" y="439" text-anchor="end" font-family="Arial" font-size="10">-0.111</text>
+<text x="252" y="459" text-anchor="end" font-family="Arial" font-size="10">ToyCar medoid 25%</text>
+<line x1="670.0" y1="455.0" x2="413.6" y2="455.0" stroke="#E15759" stroke-width="8"/>
+<text x="408.6" y="459" text-anchor="end" font-family="Arial" font-size="10">-0.113</text>
+<text x="252" y="479" text-anchor="end" font-family="Arial" font-size="10">ToyConveyor hard 25%</text>
+<line x1="670.0" y1="475.0" x2="469.1" y2="475.0" stroke="#E15759" stroke-width="8"/>
+<text x="464.1" y="479" text-anchor="end" font-family="Arial" font-size="10">-0.088</text>
+<text x="252" y="499" text-anchor="end" font-family="Arial" font-size="10">ToyConveyor hybrid 25%</text>
+<line x1="670.0" y1="495.0" x2="398.9" y2="495.0" stroke="#E15759" stroke-width="8"/>
+<text x="393.9" y="499" text-anchor="end" font-family="Arial" font-size="10">-0.119</text>
+<text x="252" y="519" text-anchor="end" font-family="Arial" font-size="10">ToyConveyor medoid 25%</text>
+<line x1="670.0" y1="515.0" x2="450.3" y2="515.0" stroke="#E15759" stroke-width="8"/>
+<text x="445.3" y="519" text-anchor="end" font-family="Arial" font-size="10">-0.096</text>
+<text x="252" y="539" text-anchor="end" font-family="Arial" font-size="10">fan hard 25%</text>
+<line x1="670.0" y1="535.0" x2="463.4" y2="535.0" stroke="#E15759" stroke-width="8"/>
+<text x="458.4" y="539" text-anchor="end" font-family="Arial" font-size="10">-0.091</text>
+<text x="252" y="559" text-anchor="end" font-family="Arial" font-size="10">fan hybrid 25%</text>
+<line x1="670.0" y1="555.0" x2="484.6" y2="555.0" stroke="#E15759" stroke-width="8"/>
+<text x="479.6" y="559" text-anchor="end" font-family="Arial" font-size="10">-0.081</text>
+<text x="252" y="579" text-anchor="end" font-family="Arial" font-size="10">fan medoid 25%</text>
+<line x1="670.0" y1="575.0" x2="494.3" y2="575.0" stroke="#E15759" stroke-width="8"/>
+<text x="489.3" y="579" text-anchor="end" font-family="Arial" font-size="10">-0.077</text>
+<text x="252" y="599" text-anchor="end" font-family="Arial" font-size="10">pump hard 25%</text>
+<line x1="670.0" y1="595.0" x2="303.8" y2="595.0" stroke="#E15759" stroke-width="8"/>
+<text x="298.8" y="599" text-anchor="end" font-family="Arial" font-size="10">-0.161</text>
+<text x="252" y="619" text-anchor="end" font-family="Arial" font-size="10">pump hybrid 25%</text>
+<line x1="670.0" y1="615.0" x2="260.0" y2="615.0" stroke="#E15759" stroke-width="8"/>
+<text x="255.0" y="619" text-anchor="end" font-family="Arial" font-size="10">-0.180</text>
+<text x="252" y="639" text-anchor="end" font-family="Arial" font-size="10">pump medoid 25%</text>
+<line x1="670.0" y1="635.0" x2="276.2" y2="635.0" stroke="#E15759" stroke-width="8"/>
+<text x="271.2" y="639" text-anchor="end" font-family="Arial" font-size="10">-0.173</text>
+<text x="252" y="659" text-anchor="end" font-family="Arial" font-size="10">slider hard 25%</text>
+<line x1="670.0" y1="655.0" x2="664.3" y2="655.0" stroke="#E15759" stroke-width="8"/>
+<text x="659.3" y="659" text-anchor="end" font-family="Arial" font-size="10">-0.002</text>
+<text x="252" y="679" text-anchor="end" font-family="Arial" font-size="10">slider hybrid 25%</text>
+<line x1="670.0" y1="675.0" x2="584.2" y2="675.0" stroke="#E15759" stroke-width="8"/>
+<text x="579.2" y="679" text-anchor="end" font-family="Arial" font-size="10">-0.038</text>
+<text x="252" y="699" text-anchor="end" font-family="Arial" font-size="10">slider medoid 25%</text>
+<line x1="670.0" y1="695.0" x2="598.1" y2="695.0" stroke="#E15759" stroke-width="8"/>
+<text x="593.1" y="699" text-anchor="end" font-family="Arial" font-size="10">-0.032</text>
+<text x="252" y="719" text-anchor="end" font-family="Arial" font-size="10">valve hard 25%</text>
+<line x1="670.0" y1="715.0" x2="699.7" y2="715.0" stroke="#4E79A7" stroke-width="8"/>
+<text x="704.7" y="719" text-anchor="start" font-family="Arial" font-size="10">0.013</text>
+<text x="252" y="739" text-anchor="end" font-family="Arial" font-size="10">valve hybrid 25%</text>
+<line x1="670.0" y1="735.0" x2="661.7" y2="735.0" stroke="#E15759" stroke-width="8"/>
+<text x="656.7" y="739" text-anchor="end" font-family="Arial" font-size="10">-0.004</text>
+<text x="252" y="759" text-anchor="end" font-family="Arial" font-size="10">valve medoid 25%</text>
+<line x1="670.0" y1="755.0" x2="651.9" y2="755.0" stroke="#E15759" stroke-width="8"/>
+<text x="646.9" y="759" text-anchor="end" font-family="Arial" font-size="10">-0.008</text>
+<text x="252" y="779" text-anchor="end" font-family="Arial" font-size="10">ToyCar full 100%</text>
+<line x1="670.0" y1="775.0" x2="420.5" y2="775.0" stroke="#E15759" stroke-width="8"/>
+<text x="415.5" y="779" text-anchor="end" font-family="Arial" font-size="10">-0.110</text>
+<text x="252" y="799" text-anchor="end" font-family="Arial" font-size="10">ToyCar hard 100%</text>
+<line x1="670.0" y1="795.0" x2="420.5" y2="795.0" stroke="#E15759" stroke-width="8"/>
+<text x="415.5" y="799" text-anchor="end" font-family="Arial" font-size="10">-0.110</text>
+<text x="252" y="819" text-anchor="end" font-family="Arial" font-size="10">ToyCar hybrid 100%</text>
+<line x1="670.0" y1="815.0" x2="420.5" y2="815.0" stroke="#E15759" stroke-width="8"/>
+<text x="415.5" y="819" text-anchor="end" font-family="Arial" font-size="10">-0.110</text>
+<text x="252" y="839" text-anchor="end" font-family="Arial" font-size="10">ToyCar medoid 100%</text>
+<line x1="670.0" y1="835.0" x2="420.5" y2="835.0" stroke="#E15759" stroke-width="8"/>
+<text x="415.5" y="839" text-anchor="end" font-family="Arial" font-size="10">-0.110</text>
+<text x="252" y="859" text-anchor="end" font-family="Arial" font-size="10">ToyConveyor full 100%</text>
+<line x1="670.0" y1="855.0" x2="417.8" y2="855.0" stroke="#E15759" stroke-width="8"/>
+<text x="412.8" y="859" text-anchor="end" font-family="Arial" font-size="10">-0.111</text>
+<text x="252" y="879" text-anchor="end" font-family="Arial" font-size="10">ToyConveyor hard 100%</text>
+<line x1="670.0" y1="875.0" x2="417.8" y2="875.0" stroke="#E15759" stroke-width="8"/>
+<text x="412.8" y="879" text-anchor="end" font-family="Arial" font-size="10">-0.111</text>
+<text x="252" y="899" text-anchor="end" font-family="Arial" font-size="10">ToyConveyor hybrid 100%</text>
+<line x1="670.0" y1="895.0" x2="417.8" y2="895.0" stroke="#E15759" stroke-width="8"/>
+<text x="412.8" y="899" text-anchor="end" font-family="Arial" font-size="10">-0.111</text>
+<text x="252" y="919" text-anchor="end" font-family="Arial" font-size="10">ToyConveyor medoid 100%</text>
+<line x1="670.0" y1="915.0" x2="417.8" y2="915.0" stroke="#E15759" stroke-width="8"/>
+<text x="412.8" y="919" text-anchor="end" font-family="Arial" font-size="10">-0.111</text>
+<text x="252" y="939" text-anchor="end" font-family="Arial" font-size="10">fan full 100%</text>
+<line x1="670.0" y1="935.0" x2="486.0" y2="935.0" stroke="#E15759" stroke-width="8"/>
+<text x="481.0" y="939" text-anchor="end" font-family="Arial" font-size="10">-0.081</text>
+<text x="252" y="959" text-anchor="end" font-family="Arial" font-size="10">fan hard 100%</text>
+<line x1="670.0" y1="955.0" x2="486.0" y2="955.0" stroke="#E15759" stroke-width="8"/>
+<text x="481.0" y="959" text-anchor="end" font-family="Arial" font-size="10">-0.081</text>
+<text x="252" y="979" text-anchor="end" font-family="Arial" font-size="10">fan hybrid 100%</text>
+<line x1="670.0" y1="975.0" x2="486.0" y2="975.0" stroke="#E15759" stroke-width="8"/>
+<text x="481.0" y="979" text-anchor="end" font-family="Arial" font-size="10">-0.081</text>
+<text x="252" y="999" text-anchor="end" font-family="Arial" font-size="10">fan medoid 100%</text>
+<line x1="670.0" y1="995.0" x2="486.0" y2="995.0" stroke="#E15759" stroke-width="8"/>
+<text x="481.0" y="999" text-anchor="end" font-family="Arial" font-size="10">-0.081</text>
+<text x="252" y="1019" text-anchor="end" font-family="Arial" font-size="10">pump full 100%</text>
+<line x1="670.0" y1="1015.0" x2="260.6" y2="1015.0" stroke="#E15759" stroke-width="8"/>
+<text x="255.6" y="1019" text-anchor="end" font-family="Arial" font-size="10">-0.180</text>
+<text x="252" y="1039" text-anchor="end" font-family="Arial" font-size="10">pump hard 100%</text>
+<line x1="670.0" y1="1035.0" x2="260.6" y2="1035.0" stroke="#E15759" stroke-width="8"/>
+<text x="255.6" y="1039" text-anchor="end" font-family="Arial" font-size="10">-0.180</text>
+<text x="252" y="1059" text-anchor="end" font-family="Arial" font-size="10">pump hybrid 100%</text>
+<line x1="670.0" y1="1055.0" x2="260.6" y2="1055.0" stroke="#E15759" stroke-width="8"/>
+<text x="255.6" y="1059" text-anchor="end" font-family="Arial" font-size="10">-0.180</text>
+<text x="252" y="1079" text-anchor="end" font-family="Arial" font-size="10">pump medoid 100%</text>
+<line x1="670.0" y1="1075.0" x2="260.6" y2="1075.0" stroke="#E15759" stroke-width="8"/>
+<text x="255.6" y="1079" text-anchor="end" font-family="Arial" font-size="10">-0.180</text>
+<text x="252" y="1099" text-anchor="end" font-family="Arial" font-size="10">slider full 100%</text>
+<line x1="670.0" y1="1095.0" x2="576.3" y2="1095.0" stroke="#E15759" stroke-width="8"/>
+<text x="571.3" y="1099" text-anchor="end" font-family="Arial" font-size="10">-0.041</text>
+<text x="252" y="1119" text-anchor="end" font-family="Arial" font-size="10">slider hard 100%</text>
+<line x1="670.0" y1="1115.0" x2="576.3" y2="1115.0" stroke="#E15759" stroke-width="8"/>
+<text x="571.3" y="1119" text-anchor="end" font-family="Arial" font-size="10">-0.041</text>
+<text x="252" y="1139" text-anchor="end" font-family="Arial" font-size="10">slider hybrid 100%</text>
+<line x1="670.0" y1="1135.0" x2="576.3" y2="1135.0" stroke="#E15759" stroke-width="8"/>
+<text x="571.3" y="1139" text-anchor="end" font-family="Arial" font-size="10">-0.041</text>
+<text x="252" y="1159" text-anchor="end" font-family="Arial" font-size="10">slider medoid 100%</text>
+<line x1="670.0" y1="1155.0" x2="576.3" y2="1155.0" stroke="#E15759" stroke-width="8"/>
+<text x="571.3" y="1159" text-anchor="end" font-family="Arial" font-size="10">-0.041</text>
+<text x="252" y="1179" text-anchor="end" font-family="Arial" font-size="10">valve full 100%</text>
+<line x1="670.0" y1="1175.0" x2="665.2" y2="1175.0" stroke="#E15759" stroke-width="8"/>
+<text x="660.2" y="1179" text-anchor="end" font-family="Arial" font-size="10">-0.002</text>
+<text x="252" y="1199" text-anchor="end" font-family="Arial" font-size="10">valve hard 100%</text>
+<line x1="670.0" y1="1195.0" x2="665.2" y2="1195.0" stroke="#E15759" stroke-width="8"/>
+<text x="660.2" y="1199" text-anchor="end" font-family="Arial" font-size="10">-0.002</text>
+<text x="252" y="1219" text-anchor="end" font-family="Arial" font-size="10">valve hybrid 100%</text>
+<line x1="670.0" y1="1215.0" x2="665.2" y2="1215.0" stroke="#E15759" stroke-width="8"/>
+<text x="660.2" y="1219" text-anchor="end" font-family="Arial" font-size="10">-0.002</text>
+<text x="252" y="1239" text-anchor="end" font-family="Arial" font-size="10">valve medoid 100%</text>
+<line x1="670.0" y1="1235.0" x2="665.2" y2="1235.0" stroke="#E15759" stroke-width="8"/>
+<text x="660.2" y="1239" text-anchor="end" font-family="Arial" font-size="10">-0.002</text>
+</svg>

@@ -37,6 +37,7 @@ def main() -> None:
     if args.smoke_test:
         out_dir = Path("results/refactor_check/smoke") / cfg["experiment"]
         cfg["outputs"]["dir"] = str(out_dir)
+        cfg["smoke_test"] = True
         if "source_count" in cfg.get("memory", {}) and cfg["memory"]["source_count"] not in ("all", "official"):
             cfg["memory"]["source_count"] = min(int(cfg["memory"]["source_count"]), 100)
     fn = get_experiment(cfg["experiment"])

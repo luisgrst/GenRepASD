@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1180" height="730" viewBox="0 0 1180 730">
+<rect width="100%" height="100%" fill="white"/>
+<text x="360" y="24" font-family="Arial" font-size="18" font-weight="700">Mean test TPR by threshold rule</text>
+<text x="352" y="57" text-anchor="end" font-family="Arial" font-size="10">mean_plus_3std id_specific full 1</text>
+<rect x="360" y="47" width="351.5" height="10" fill="#4E79A7"/>
+<text x="716.5" y="57" font-family="Arial" font-size="10">0.432</text>
+<text x="352" y="75" text-anchor="end" font-family="Arial" font-size="10">mean_plus_3std id_specific hybrid 0.25</text>
+<rect x="360" y="65" width="351.5" height="10" fill="#4E79A7"/>
+<text x="716.5" y="75" font-family="Arial" font-size="10">0.432</text>
+<text x="352" y="93" text-anchor="end" font-family="Arial" font-size="10">mean_plus_3std id_specific medoid 0.25</text>
+<rect x="360" y="83" width="336.0" height="10" fill="#4E79A7"/>
+<text x="701.0" y="93" font-family="Arial" font-size="10">0.413</text>
+<text x="352" y="111" text-anchor="end" font-family="Arial" font-size="10">mean_plus_3std leave_one_id_out full 1</text>
+<rect x="360" y="101" width="665.9" height="10" fill="#4E79A7"/>
+<text x="1030.9" y="111" font-family="Arial" font-size="10">0.818</text>
+<text x="352" y="129" text-anchor="end" font-family="Arial" font-size="10">mean_plus_3std leave_one_id_out hybrid 0.25</text>
+<rect x="360" y="119" width="407.0" height="10" fill="#4E79A7"/>
+<text x="772.0" y="129" font-family="Arial" font-size="10">0.500</text>
+<text x="352" y="147" text-anchor="end" font-family="Arial" font-size="10">mean_plus_3std leave_one_id_out medoid 0.25</text>
+<rect x="360" y="137" width="360.7" height="10" fill="#4E79A7"/>
+<text x="725.7" y="147" font-family="Arial" font-size="10">0.443</text>
+<text x="352" y="165" text-anchor="end" font-family="Arial" font-size="10">mean_plus_3std machine_type_pooled full 1</text>
+<rect x="360" y="155" width="554.9" height="10" fill="#4E79A7"/>
+<text x="919.9" y="165" font-family="Arial" font-size="10">0.682</text>
+<text x="352" y="183" text-anchor="end" font-family="Arial" font-size="10">mean_plus_3std machine_type_pooled hybrid 0.25</text>
+<rect x="360" y="173" width="286.7" height="10" fill="#4E79A7"/>
+<text x="651.7" y="183" font-family="Arial" font-size="10">0.352</text>
+<text x="352" y="201" text-anchor="end" font-family="Arial" font-size="10">mean_plus_3std machine_type_pooled medoid 0.25</text>
+<rect x="360" y="191" width="274.4" height="10" fill="#4E79A7"/>
+<text x="639.4" y="201" font-family="Arial" font-size="10">0.337</text>
+<text x="352" y="219" text-anchor="end" font-family="Arial" font-size="10">q95 id_specific full 1</text>
+<rect x="360" y="209" width="561.1" height="10" fill="#4E79A7"/>
+<text x="926.1" y="219" font-family="Arial" font-size="10">0.689</text>
+<text x="352" y="237" text-anchor="end" font-family="Arial" font-size="10">q95 id_specific hybrid 0.25</text>
+<rect x="360" y="227" width="576.5" height="10" fill="#4E79A7"/>
+<text x="941.5" y="237" font-family="Arial" font-size="10">0.708</text>
+<text x="352" y="255" text-anchor="end" font-family="Arial" font-size="10">q95 id_specific medoid 0.25</text>
+<rect x="360" y="245" width="545.7" height="10" fill="#4E79A7"/>
+<text x="910.7" y="255" font-family="Arial" font-size="10">0.670</text>
+<text x="352" y="273" text-anchor="end" font-family="Arial" font-size="10">q95 leave_one_id_out full 1</text>
+<rect x="360" y="263" width="780.0" height="10" fill="#4E79A7"/>
+<text x="1145.0" y="273" font-family="Arial" font-size="10">0.958</text>
+<text x="352" y="291" text-anchor="end" font-family="Arial" font-size="10">q95 leave_one_id_out hybrid 0.25</text>
+<rect x="360" y="281" width="693.7" height="10" fill="#4E79A7"/>
+<text x="1058.7" y="291" font-family="Arial" font-size="10">0.852</text>
+<text x="352" y="309" text-anchor="end" font-family="Arial" font-size="10">q95 leave_one_id_out medoid 0.25</text>
+<rect x="360" y="299" width="684.4" height="10" fill="#4E79A7"/>
+<text x="1049.4" y="309" font-family="Arial" font-size="10">0.841</text>
+<text x="352" y="327" text-anchor="end" font-family="Arial" font-size="10">q95 machine_type_pooled full 1</text>
+<rect x="360" y="317" width="764.6" height="10" fill="#4E79A7"/>
+<text x="1129.6" y="327" font-family="Arial" font-size="10">0.939</text>
+<text x="352" y="345" text-anchor="end" font-family="Arial" font-size="10">q95 machine_type_pooled hybrid 0.25</text>
+<rect x="360" y="335" width="598.1" height="10" fill="#4E79A7"/>
+<text x="963.1" y="345" font-family="Arial" font-size="10">0.735</text>
+<text x="352" y="363" text-anchor="end" font-family="Arial" font-size="10">q95 machine_type_pooled medoid 0.25</text>
+<rect x="360" y="353" width="576.5" height="10" fill="#4E79A7"/>
+<text x="941.5" y="363" font-family="Arial" font-size="10">0.708</text>
+<text x="352" y="381" text-anchor="end" font-family="Arial" font-size="10">q99 id_specific full 1</text>
+<rect x="360" y="371" width="410.0" height="10" fill="#4E79A7"/>
+<text x="775.0" y="381" font-family="Arial" font-size="10">0.504</text>
+<text x="352" y="399" text-anchor="end" font-family="Arial" font-size="10">q99 id_specific hybrid 0.25</text>
+<rect x="360" y="389" width="416.2" height="10" fill="#4E79A7"/>
+<text x="781.2" y="399" font-family="Arial" font-size="10">0.511</text>
+<text x="352" y="417" text-anchor="end" font-family="Arial" font-size="10">q99 id_specific medoid 0.25</text>
+<rect x="360" y="407" width="391.5" height="10" fill="#4E79A7"/>
+<text x="756.5" y="417" font-family="Arial" font-size="10">0.481</text>
+<text x="352" y="435" text-anchor="end" font-family="Arial" font-size="10">q99 leave_one_id_out full 1</text>
+<rect x="360" y="425" width="721.4" height="10" fill="#4E79A7"/>
+<text x="1086.4" y="435" font-family="Arial" font-size="10">0.886</text>
+<text x="352" y="453" text-anchor="end" font-family="Arial" font-size="10">q99 leave_one_id_out hybrid 0.25</text>
+<rect x="360" y="443" width="598.1" height="10" fill="#4E79A7"/>
+<text x="963.1" y="453" font-family="Arial" font-size="10">0.735</text>
+<text x="352" y="471" text-anchor="end" font-family="Arial" font-size="10">q99 leave_one_id_out medoid 0.25</text>
+<rect x="360" y="461" width="517.9" height="10" fill="#4E79A7"/>
+<text x="882.9" y="471" font-family="Arial" font-size="10">0.636</text>
+<text x="352" y="489" text-anchor="end" font-family="Arial" font-size="10">q99 machine_type_pooled full 1</text>
+<rect x="360" y="479" width="662.8" height="10" fill="#4E79A7"/>
+<text x="1027.8" y="489" font-family="Arial" font-size="10">0.814</text>
+<text x="352" y="507" text-anchor="end" font-family="Arial" font-size="10">q99 machine_type_pooled hybrid 0.25</text>
+<rect x="360" y="497" width="416.2" height="10" fill="#4E79A7"/>
+<text x="781.2" y="507" font-family="Arial" font-size="10">0.511</text>
+<text x="352" y="525" text-anchor="end" font-family="Arial" font-size="10">q99 machine_type_pooled medoid 0.25</text>
+<rect x="360" y="515" width="385.4" height="10" fill="#4E79A7"/>
+<text x="750.4" y="525" font-family="Arial" font-size="10">0.473</text>
+<text x="352" y="543" text-anchor="end" font-family="Arial" font-size="10">q995 id_specific full 1</text>
+<rect x="360" y="533" width="296.0" height="10" fill="#4E79A7"/>
+<text x="661.0" y="543" font-family="Arial" font-size="10">0.364</text>
+<text x="352" y="561" text-anchor="end" font-family="Arial" font-size="10">q995 id_specific hybrid 0.25</text>
+<rect x="360" y="551" width="339.1" height="10" fill="#4E79A7"/>
+<text x="704.1" y="561" font-family="Arial" font-size="10">0.417</text>
+<text x="352" y="579" text-anchor="end" font-family="Arial" font-size="10">q995 id_specific medoid 0.25</text>
+<rect x="360" y="569" width="336.0" height="10" fill="#4E79A7"/>
+<text x="701.0" y="579" font-family="Arial" font-size="10">0.413</text>
+<text x="352" y="597" text-anchor="end" font-family="Arial" font-size="10">q995 leave_one_id_out full 1</text>
+<rect x="360" y="587" width="687.5" height="10" fill="#4E79A7"/>
+<text x="1052.5" y="597" font-family="Arial" font-size="10">0.845</text>
+<text x="352" y="615" text-anchor="end" font-family="Arial" font-size="10">q995 leave_one_id_out hybrid 0.25</text>
+<rect x="360" y="605" width="502.5" height="10" fill="#4E79A7"/>
+<text x="867.5" y="615" font-family="Arial" font-size="10">0.617</text>
+<text x="352" y="633" text-anchor="end" font-family="Arial" font-size="10">q995 leave_one_id_out medoid 0.25</text>
+<rect x="360" y="623" width="360.7" height="10" fill="#4E79A7"/>
+<text x="725.7" y="633" font-family="Arial" font-size="10">0.443</text>
+<text x="352" y="651" text-anchor="end" font-family="Arial" font-size="10">q995 machine_type_pooled full 1</text>
+<rect x="360" y="641" width="533.4" height="10" fill="#4E79A7"/>
+<text x="898.4" y="651" font-family="Arial" font-size="10">0.655</text>
+<text x="352" y="669" text-anchor="end" font-family="Arial" font-size="10">q995 machine_type_pooled hybrid 0.25</text>
+<rect x="360" y="659" width="351.5" height="10" fill="#4E79A7"/>
+<text x="716.5" y="669" font-family="Arial" font-size="10">0.432</text>
+<text x="352" y="687" text-anchor="end" font-family="Arial" font-size="10">q995 machine_type_pooled medoid 0.25</text>
+<rect x="360" y="677" width="329.9" height="10" fill="#4E79A7"/>
+<text x="694.9" y="687" font-family="Arial" font-size="10">0.405</text>
+</svg>

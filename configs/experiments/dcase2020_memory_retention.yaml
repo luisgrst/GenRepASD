@@ -1,0 +1,34 @@
+experiment: dcase2020_memory_retention
+seed: 0
+dcase2020_root: ../data/dcase2020
+pretrained_model_dir: ../pretrained/beats
+machine_scope: all
+batch_size: 32
+score_batch_size: 512
+difficulty_batch_size: 256
+smoke_test: false
+features:
+  backend: beats_ft1
+  layer: 4
+  pooling: temporal
+retention_ratios:
+  - 0.01
+  - 0.02
+  - 0.05
+  - 0.10
+  - 0.25
+  - 0.50
+  - 1.00
+random_seeds:
+  - 0
+  - 1
+  - 2
+  - 3
+  - 4
+k_difficulty: 5
+medoid_seed: 0
+medoid_max_clusters: 128
+hybrid_hard_fraction: 0.20
+difficulty_log_top_n: 10
+outputs:
+  dir: results/refactor_check/dcase2020_memory_retention

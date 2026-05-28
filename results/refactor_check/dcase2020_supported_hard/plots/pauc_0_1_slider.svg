@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="500" viewBox="0 0 880 500">
+<rect width="100%" height="100%" fill="white"/>
+<text x="70" y="24" font-family="Arial" font-size="18" font-weight="700">slider supported-hard pAUC@0.1</text>
+<line x1="70" y1="438" x2="620" y2="438" stroke="#222"/>
+<line x1="70" y1="42" x2="70" y2="438" stroke="#222"/>
+<line x1="65" y1="438.0" x2="620" y2="438.0" stroke="#ddd"/>
+<text x="60" y="442.0" text-anchor="end" font-family="Arial" font-size="11">0.50</text>
+<line x1="65" y1="339.0" x2="620" y2="339.0" stroke="#ddd"/>
+<text x="60" y="343.0" text-anchor="end" font-family="Arial" font-size="11">0.54</text>
+<line x1="65" y1="240.0" x2="620" y2="240.0" stroke="#ddd"/>
+<text x="60" y="244.0" text-anchor="end" font-family="Arial" font-size="11">0.59</text>
+<line x1="65" y1="141.0" x2="620" y2="141.0" stroke="#ddd"/>
+<text x="60" y="145.0" text-anchor="end" font-family="Arial" font-size="11">0.63</text>
+<line x1="65" y1="42.0" x2="620" y2="42.0" stroke="#ddd"/>
+<text x="60" y="46.0" text-anchor="end" font-family="Arial" font-size="11">0.68</text>
+<line x1="70.0" y1="438" x2="70.0" y2="443" stroke="#222"/>
+<text x="70.0" y="460" text-anchor="middle" font-family="Arial" font-size="11">5%</text>
+<line x1="253.3" y1="438" x2="253.3" y2="443" stroke="#222"/>
+<text x="253.3" y="460" text-anchor="middle" font-family="Arial" font-size="11">10%</text>
+<line x1="436.7" y1="438" x2="436.7" y2="443" stroke="#222"/>
+<text x="436.7" y="460" text-anchor="middle" font-family="Arial" font-size="11">25%</text>
+<line x1="620.0" y1="438" x2="620.0" y2="443" stroke="#222"/>
+<text x="620.0" y="460" text-anchor="middle" font-family="Arial" font-size="11">100%</text>
+<text x="345.0" y="486" text-anchor="middle" font-family="Arial" font-size="12">retention_ratio</text>
+<text x="18" y="240.0" transform="rotate(-90 18 240.0)" text-anchor="middle" font-family="Arial" font-size="12">pAUC@0.1</text>
+<polyline points="70.0,334.2 253.3,281.7 436.7,186.9" fill="none" stroke="#4E79A7" stroke-width="2.2"/>
+<circle cx="70.0" cy="334.2" r="3.3" fill="#4E79A7"/>
+<circle cx="253.3" cy="281.7" r="3.3" fill="#4E79A7"/>
+<circle cx="436.7" cy="186.9" r="3.3" fill="#4E79A7"/>
+<line x1="644" y1="56" x2="662" y2="56" stroke="#4E79A7" stroke-width="2.2"/>
+<text x="670" y="60" font-family="Arial" font-size="12">random</text>
+<polyline points="70.0,204.8 253.3,158.1 436.7,154.9" fill="none" stroke="#B07AA1" stroke-width="2.2"/>
+<circle cx="70.0" cy="204.8" r="3.3" fill="#B07AA1"/>
+<circle cx="253.3" cy="158.1" r="3.3" fill="#B07AA1"/>
+<circle cx="436.7" cy="154.9" r="3.3" fill="#B07AA1"/>
+<line x1="644" y1="78" x2="662" y2="78" stroke="#B07AA1" stroke-width="2.2"/>
+<text x="670" y="82" font-family="Arial" font-size="12">medoid</text>
+<polyline points="70.0,282.7 253.3,332.9 436.7,204.7" fill="none" stroke="#E15759" stroke-width="2.2"/>
+<circle cx="70.0" cy="282.7" r="3.3" fill="#E15759"/>
+<circle cx="253.3" cy="332.9" r="3.3" fill="#E15759"/>
+<circle cx="436.7" cy="204.7" r="3.3" fill="#E15759"/>
+<line x1="644" y1="100" x2="662" y2="100" stroke="#E15759" stroke-width="2.2"/>
+<text x="670" y="104" font-family="Arial" font-size="12">hard</text>
+<polyline points="70.0,371.4 253.3,317.7 436.7,317.7" fill="none" stroke="#59A14F" stroke-width="2.2"/>
+<circle cx="70.0" cy="371.4" r="3.3" fill="#59A14F"/>
+<circle cx="253.3" cy="317.7" r="3.3" fill="#59A14F"/>
+<circle cx="436.7" cy="317.7" r="3.3" fill="#59A14F"/>
+<line x1="644" y1="122" x2="662" y2="122" stroke="#59A14F" stroke-width="2.2"/>
+<text x="670" y="126" font-family="Arial" font-size="12">supported_hard</text>
+<polyline points="70.0,282.7 253.3,313.1 436.7,313.1" fill="none" stroke="#F28E2B" stroke-width="2.2"/>
+<circle cx="70.0" cy="282.7" r="3.3" fill="#F28E2B"/>
+<circle cx="253.3" cy="313.1" r="3.3" fill="#F28E2B"/>
+<circle cx="436.7" cy="313.1" r="3.3" fill="#F28E2B"/>
+<line x1="644" y1="144" x2="662" y2="144" stroke="#F28E2B" stroke-width="2.2"/>
+<text x="670" y="148" font-family="Arial" font-size="12">isolated_hard</text>
+<polyline points="70.0,233.1 253.3,163.9 436.7,131.3" fill="none" stroke="#EDC948" stroke-width="2.2"/>
+<circle cx="70.0" cy="233.1" r="3.3" fill="#EDC948"/>
+<circle cx="253.3" cy="163.9" r="3.3" fill="#EDC948"/>
+<circle cx="436.7" cy="131.3" r="3.3" fill="#EDC948"/>
+<line x1="644" y1="166" x2="662" y2="166" stroke="#EDC948" stroke-width="2.2"/>
+<text x="670" y="170" font-family="Arial" font-size="12">hybrid</text>
+<polyline points="70.0,266.8 253.3,165.4 436.7,126.9" fill="none" stroke="#76B7B2" stroke-width="2.2"/>
+<circle cx="70.0" cy="266.8" r="3.3" fill="#76B7B2"/>
+<circle cx="253.3" cy="165.4" r="3.3" fill="#76B7B2"/>
+<circle cx="436.7" cy="126.9" r="3.3" fill="#76B7B2"/>
+<line x1="644" y1="188" x2="662" y2="188" stroke="#76B7B2" stroke-width="2.2"/>
+<text x="670" y="192" font-family="Arial" font-size="12">hybrid_supported_hard</text>
+<polyline points="70.0,233.1 253.3,163.9 436.7,131.3" fill="none" stroke="#9C755F" stroke-width="2.2"/>
+<circle cx="70.0" cy="233.1" r="3.3" fill="#9C755F"/>
+<circle cx="253.3" cy="163.9" r="3.3" fill="#9C755F"/>
+<circle cx="436.7" cy="131.3" r="3.3" fill="#9C755F"/>
+<line x1="644" y1="210" x2="662" y2="210" stroke="#9C755F" stroke-width="2.2"/>
+<text x="670" y="214" font-family="Arial" font-size="12">hybrid_isolated_hard</text>
+<circle cx="620.0" cy="108.6" r="3.3" fill="#111111"/>
+<line x1="644" y1="232" x2="662" y2="232" stroke="#111111" stroke-width="2.2"/>
+<text x="670" y="236" font-family="Arial" font-size="12">full</text>
+</svg>

@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="478" viewBox="0 0 1040 478">
+<rect width="100%" height="100%" fill="white"/>
+<text x="220" y="24" font-family="Arial" font-size="18" font-weight="700">supported_hard minus isolated_hard pAUC@0.1</text>
+<line x1="610.0" y1="34" x2="610.0" y2="444" stroke="#444"/>
+<text x="212" y="59" text-anchor="end" font-family="Arial" font-size="11">ToyCar 5%</text>
+<line x1="610.0" y1="55.0" x2="865.2" y2="55.0" stroke="#4E79A7" stroke-width="8"/>
+<text x="870.2" y="59" text-anchor="start" font-family="Arial" font-size="10">0.047</text>
+<text x="212" y="81" text-anchor="end" font-family="Arial" font-size="11">ToyConveyor 5%</text>
+<line x1="610.0" y1="77.0" x2="647.7" y2="77.0" stroke="#4E79A7" stroke-width="8"/>
+<text x="652.7" y="81" text-anchor="start" font-family="Arial" font-size="10">0.007</text>
+<text x="212" y="103" text-anchor="end" font-family="Arial" font-size="11">fan 5%</text>
+<line x1="610.0" y1="99.0" x2="657.8" y2="99.0" stroke="#4E79A7" stroke-width="8"/>
+<text x="662.8" y="103" text-anchor="start" font-family="Arial" font-size="10">0.009</text>
+<text x="212" y="125" text-anchor="end" font-family="Arial" font-size="11">pump 5%</text>
+<line x1="610.0" y1="121.0" x2="402.6" y2="121.0" stroke="#E15759" stroke-width="8"/>
+<text x="397.6" y="125" text-anchor="end" font-family="Arial" font-size="10">-0.038</text>
+<text x="212" y="147" text-anchor="end" font-family="Arial" font-size="11">slider 5%</text>
+<line x1="610.0" y1="143.0" x2="393.4" y2="143.0" stroke="#E15759" stroke-width="8"/>
+<text x="388.4" y="147" text-anchor="end" font-family="Arial" font-size="10">-0.040</text>
+<text x="212" y="169" text-anchor="end" font-family="Arial" font-size="11">valve 5%</text>
+<line x1="610.0" y1="165.0" x2="614.9" y2="165.0" stroke="#4E79A7" stroke-width="8"/>
+<text x="619.9" y="169" text-anchor="start" font-family="Arial" font-size="10">0.001</text>
+<text x="212" y="191" text-anchor="end" font-family="Arial" font-size="11">ToyCar 10%</text>
+<line x1="610.0" y1="187.0" x2="1000.0" y2="187.0" stroke="#4E79A7" stroke-width="8"/>
+<text x="1005.0" y="191" text-anchor="start" font-family="Arial" font-size="10">0.072</text>
+<text x="212" y="213" text-anchor="end" font-family="Arial" font-size="11">ToyConveyor 10%</text>
+<line x1="610.0" y1="209.0" x2="671.0" y2="209.0" stroke="#4E79A7" stroke-width="8"/>
+<text x="676.0" y="213" text-anchor="start" font-family="Arial" font-size="10">0.011</text>
+<text x="212" y="235" text-anchor="end" font-family="Arial" font-size="11">fan 10%</text>
+<line x1="610.0" y1="231.0" x2="328.1" y2="231.0" stroke="#E15759" stroke-width="8"/>
+<text x="323.1" y="235" text-anchor="end" font-family="Arial" font-size="10">-0.052</text>
+<text x="212" y="257" text-anchor="end" font-family="Arial" font-size="11">pump 10%</text>
+<line x1="610.0" y1="253.0" x2="486.6" y2="253.0" stroke="#E15759" stroke-width="8"/>
+<text x="481.6" y="257" text-anchor="end" font-family="Arial" font-size="10">-0.023</text>
+<text x="212" y="279" text-anchor="end" font-family="Arial" font-size="11">slider 10%</text>
+<line x1="610.0" y1="275.0" x2="598.8" y2="275.0" stroke="#E15759" stroke-width="8"/>
+<text x="593.8" y="279" text-anchor="end" font-family="Arial" font-size="10">-0.002</text>
+<text x="212" y="301" text-anchor="end" font-family="Arial" font-size="11">valve 10%</text>
+<line x1="610.0" y1="297.0" x2="545.3" y2="297.0" stroke="#E15759" stroke-width="8"/>
+<text x="540.3" y="301" text-anchor="end" font-family="Arial" font-size="10">-0.012</text>
+<text x="212" y="323" text-anchor="end" font-family="Arial" font-size="11">ToyCar 25%</text>
+<line x1="610.0" y1="319.0" x2="1000.0" y2="319.0" stroke="#4E79A7" stroke-width="8"/>
+<text x="1005.0" y="323" text-anchor="start" font-family="Arial" font-size="10">0.072</text>
+<text x="212" y="345" text-anchor="end" font-family="Arial" font-size="11">ToyConveyor 25%</text>
+<line x1="610.0" y1="341.0" x2="671.0" y2="341.0" stroke="#4E79A7" stroke-width="8"/>
+<text x="676.0" y="345" text-anchor="start" font-family="Arial" font-size="10">0.011</text>
+<text x="212" y="367" text-anchor="end" font-family="Arial" font-size="11">fan 25%</text>
+<line x1="610.0" y1="363.0" x2="328.1" y2="363.0" stroke="#E15759" stroke-width="8"/>
+<text x="323.1" y="367" text-anchor="end" font-family="Arial" font-size="10">-0.052</text>
+<text x="212" y="389" text-anchor="end" font-family="Arial" font-size="11">pump 25%</text>
+<line x1="610.0" y1="385.0" x2="486.6" y2="385.0" stroke="#E15759" stroke-width="8"/>
+<text x="481.6" y="389" text-anchor="end" font-family="Arial" font-size="10">-0.023</text>
+<text x="212" y="411" text-anchor="end" font-family="Arial" font-size="11">slider 25%</text>
+<line x1="610.0" y1="407.0" x2="598.8" y2="407.0" stroke="#E15759" stroke-width="8"/>
+<text x="593.8" y="411" text-anchor="end" font-family="Arial" font-size="10">-0.002</text>
+<text x="212" y="433" text-anchor="end" font-family="Arial" font-size="11">valve 25%</text>
+<line x1="610.0" y1="429.0" x2="545.3" y2="429.0" stroke="#E15759" stroke-width="8"/>
+<text x="540.3" y="433" text-anchor="end" font-family="Arial" font-size="10">-0.012</text>
+</svg>
