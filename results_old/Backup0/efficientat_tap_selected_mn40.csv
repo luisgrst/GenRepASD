@@ -1,7 +1,0 @@
-tap_id,module_name,module_class,raw_shape,embedding_dim,selected,reason
-early,features.2,InvertedResidual,"(1, 96, 32, 250)",96,True,"interpreted as [B, C, T, F], global average pooled over T/F"
-middle_1,features.6,InvertedResidual,"(1, 160, 16, 125)",160,True,"interpreted as [B, C, T, F], global average pooled over T/F"
-middle_2,features.10,InvertedResidual,"(1, 320, 8, 63)",320,True,"interpreted as [B, C, T, F], global average pooled over T/F"
-late,features.15,InvertedResidual,"(1, 640, 4, 32)",640,True,"interpreted as [B, C, T, F], global average pooled over T/F"
-pre_head,features.16,ConvNormActivation,"(1, 3840, 4, 32)",3840,True,"interpreted as [B, C, T, F], global average pooled over T/F"
-final_default,final_default,final_default,"(1, 3840)",3840,True,model exported final features

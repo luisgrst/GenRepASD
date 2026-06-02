@@ -1,2 +1,0 @@
-machine_type,machine_id,mean_normal_score,mean_anomaly_score,score_separation,auc,pauc_0_1,score_direction_ok
-ToyCar,id_01,3.2019825846808296,5.0081938676761855,1.8062112829953558,0.9256926406926407,0.8021758942811574,True

@@ -1,3 +1,14 @@
-__pycache__
-out/
-train_features*
+# Python/cache
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+
+# Generated outputs
+/artifacts/
+/beats/
+/results/
+/results_old/
+
+# Feature folders
+/train_features*/
+/test_features*/
