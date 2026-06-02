@@ -37,6 +37,9 @@ from sklearn.preprocessing import StandardScaler
 
 import argparse
 
+FEATURE_CACHE_ROOT = os.path.join("artifacts", "features")
+DEFAULT_FEATURE_SAVE_PATH = os.path.join(FEATURE_CACHE_ROOT, "train_features")
+
 parser = argparse.ArgumentParser()
 parser.add_argument('--model_name', type=str, default="ast", help='ast or beats')
 parser.add_argument('--train_pct', type=float, default=1, help='path to save results')
@@ -49,7 +52,7 @@ parser.add_argument('--batch_size', type=int, default=32, help='Batch size')
 parser.add_argument('--temporal_pooling', action="store_true", default=False, help='Temporal pooling or not')
 parser.add_argument('--spectral_pooling', action="store_true", default=False, help='Spectral pooling or not')
 parser.add_argument('--audio_length', type=int, default=160000, help='Audio length')
-parser.add_argument('--save_path', type=str, default='train_features', help='path to save results')
+parser.add_argument('--save_path', type=str, default=DEFAULT_FEATURE_SAVE_PATH, help='path to save feature caches')
 parser.add_argument('--n_mix_support', type=int, default=None, help='Number of support samples to mix')
 parser.add_argument('--alpha', type=float, default=0.90, help='Alpha value for mixup')
 parser.add_argument('--save_official', action="store_true", default=False, help='Save official submission files')
@@ -973,7 +976,7 @@ def yamnet_cache_path(split_name, split_key, class_name, pooling):
     root = f'{split_name}_features_yamnet_{pooling}'
     save_dir_path = f'temp_dcase2023_{split_key}'
     file_name = f'{split_name}_yamnet_{pooling}_{class_name}.pkl'
-    return os.path.join(root, save_dir_path, file_name)
+    return os.path.join(FEATURE_CACHE_ROOT, root, save_dir_path, file_name)
 
 
 def load_audio_for_yamnet(file_path, target_sr=16000, audio_length=160000):
@@ -1085,7 +1088,7 @@ def efficientat_cache_path(split_name, split_key, class_name, model_name, poolin
     root = f'{split_name}_features_efficientat_{model_name}_{pooling}'
     save_dir_path = f'temp_dcase2023_{split_key}'
     file_name = f'{split_name}_efficientat_{model_name}_{pooling}_{class_name}.pkl'
-    return os.path.join(root, save_dir_path, file_name)
+    return os.path.join(FEATURE_CACHE_ROOT, root, save_dir_path, file_name)
 
 
 def load_audio_for_efficientat(file_path, target_sr=32000, audio_length=320000):
@@ -1435,7 +1438,7 @@ def efficientat_tap_cache_path(split_name, split_key, class_name, model_name, ta
     root = f'{split_name}_features_efficientat_{model_name}_tap_{tap_id}'
     save_dir_path = f'temp_dcase2023_{split_key}'
     file_name = f'{split_name}_efficientat_{model_name}_tap_{tap_id}_{class_name}.pkl'
-    return os.path.join(root, save_dir_path, file_name)
+    return os.path.join(FEATURE_CACHE_ROOT, root, save_dir_path, file_name)
 
 
 def load_or_extract_efficientat_tap_features(model, mel, dataset, split_name, split_key, class_name, model_name, tap_spec, device):
@@ -1483,7 +1486,7 @@ def efficientat_middle2_multiview_cache_path(split_name, split_key, class_name, 
     root = f'{split_name}_features_efficientat_mn40_as_middle2_{view}'
     save_dir_path = f'temp_dcase2023_{split_key}'
     file_name = f'{split_name}_efficientat_mn40_as_middle2_{view}_{class_name}.pkl'
-    return os.path.join(root, save_dir_path, file_name)
+    return os.path.join(FEATURE_CACHE_ROOT, root, save_dir_path, file_name)
 
 
 def extract_efficientat_middle2_view_file(model, mel, file_path, view, device, return_debug=False):

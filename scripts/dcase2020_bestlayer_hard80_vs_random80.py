@@ -27,12 +27,13 @@ from src.datasets.prepare_dcase2020 import get_dcase2020
 
 
 RESULTS_DIR = PROJECT_ROOT / "results"
-TRAIN_CACHE_DIR = PROJECT_ROOT / "train_features_beats_ft1" / "temp_dcase2020_train"
-TEST_CACHE_DIR = PROJECT_ROOT / "train_features_beats_ft1" / "temp_dcase2020_test"
+FEATURE_CACHE_DIR = PROJECT_ROOT / "artifacts" / "features"
+TRAIN_CACHE_DIR = FEATURE_CACHE_DIR / "train_features_beats_ft1" / "temp_dcase2020_train"
+TEST_CACHE_DIR = FEATURE_CACHE_DIR / "train_features_beats_ft1" / "temp_dcase2020_test"
 BEST_LAYER_PATH = RESULTS_DIR / "dcase2020_standard_genrep_evaltest_layer3_6_best.csv"
 ALL12_BEST_LAYER_PATH = RESULTS_DIR / "dcase2020_standard_genrep_best_each_machine.csv"
 FULL_FILE_INDEX_PATH = RESULTS_DIR / "dcase2020_all_machines_file_index.csv"
-BEST_TEST_CACHE_DIR = PROJECT_ROOT / "test_features_dcase2020_beats_ft1_bestlayer_temporal"
+BEST_TEST_CACHE_DIR = FEATURE_CACHE_DIR / "test_features_dcase2020_beats_ft1_bestlayer_temporal"
 
 
 def _load_best_layers(path: Path) -> dict[str, int]:

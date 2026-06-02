@@ -15,6 +15,8 @@ from sklearn.metrics import roc_auc_score, roc_curve, precision_recall_curve
 
 import argparse
 
+DEFAULT_FEATURE_SAVE_PATH = os.path.join("artifacts", "features", "train_features")
+
 parser = argparse.ArgumentParser()
 parser.add_argument('--model_name', type=str, default="ast", help='ast or beats')
 parser.add_argument('--pretrained_model_dir', type=str, default="../transformer-ssl-asd/beats", help='path to saved models')
@@ -29,7 +31,7 @@ parser.add_argument('--batch_size', type=int, default=64, help='Batch size')
 parser.add_argument('--temporal_pooling', action="store_true", default=False, help='Temporal pooling or not')
 parser.add_argument('--spectral_pooling', action="store_true", default=False, help='Spectral pooling or not')
 parser.add_argument('--audio_length', type=int, default=160000, help='Audio length')
-parser.add_argument('--save_path', type=str, default='train_features', help='path to save results')
+parser.add_argument('--save_path', type=str, default=DEFAULT_FEATURE_SAVE_PATH, help='path to save feature caches')
 
 # ======== distance matrix ========
 # original

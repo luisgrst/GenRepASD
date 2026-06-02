@@ -26,8 +26,9 @@ from ..data.dcase2020 import (
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 RESULTS_DIR = PROJECT_ROOT / "results"
-TRAIN_CACHE_DIR = PROJECT_ROOT / "train_features_dcase2020_beats_ft1_layer4_temporal"
-TEST_CACHE_DIR = PROJECT_ROOT / "test_features_dcase2020_beats_ft1_layer4_temporal"
+FEATURE_CACHE_DIR = PROJECT_ROOT / "artifacts" / "features"
+TRAIN_CACHE_DIR = FEATURE_CACHE_DIR / "train_features_dcase2020_beats_ft1_layer4_temporal"
+TEST_CACHE_DIR = FEATURE_CACHE_DIR / "test_features_dcase2020_beats_ft1_layer4_temporal"
 BACKEND = "beats_ft1"
 LAYER = 4
 POOLING = "temporal"

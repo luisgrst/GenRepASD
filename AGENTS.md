@@ -77,3 +77,57 @@ These notes are for AI/code agents working in this repository. Read this file be
 - Policies are `full`, `medoid`, and `hybrid`; compressed policies use 25% retention. Thresholds are `q95`, `q99`, `q995`, and `mean_plus_3std`.
 - Thresholds are computed from train-normal scores only. When a scored train sample is present in the selected memory, self-matches are excluded before threshold calibration.
 - Outputs include `metrics.csv`, `summary_by_machine_type.csv`, `threshold_stability_summary.csv`, `worst_case_thresholds.csv`, `selection_audit.csv`, and SVG plots under `plots/`.
+
+## DCASE2020 Scoring and Pooling Variants
+
+- Dedicated config: `configs/experiments/dcase2020_scoring_pooling.yaml`.
+- Dedicated module: `src/asd/experiments/dcase2020_scoring_pooling.py`.
+- This compact experiment keeps only `id_specific` banks and compares `full_100`, `hybrid_25`, and `medoid_25`.
+- Memory selection is intentionally reused from `dcase2020_pooled_memory._selection_plan`; do not fork selector logic for scoring-only variants.
+- Whole-clip kNN scoring tests fixed `k` values shared by all machine IDs: `knn_k1`, `knn_k3`, `knn_k5`, and `knn_k10`.
+- Optional ratio-normalized scorers are included as `knn_k1_ratio`, `knn_k3_ratio`, and `knn_k5_ratio`, using the leave-one-out kNN score of the nearest selected memory sample as the normalizer.
+- q99 threshold metrics use train-normal scores only and exclude selected-memory self-matches before threshold calibration.
+- Segment pooling is currently skipped because the DCASE2020 BEATs cache stores clip-level temporal embeddings, not per-segment embeddings.
+- Outputs include `metrics.csv`, `summary_by_machine_type.csv`, `best_scoring_table.csv`, `efficient_vs_full_table.csv`, `selection_audit.csv`, `score_direction_sanity.csv`, `verification_checks.csv`, and SVG plots under `plots/`.
+
+## DCASE2020 Fixed Scorer Confirmation
+
+- Dedicated config: `configs/experiments/dcase2020_fixed_scorer_confirmation.yaml`.
+- Dedicated module: `src/asd/experiments/dcase2020_fixed_scorer_confirmation.py`.
+- This compact confirmation keeps only `id_specific` and `machine_type_pooled` banks.
+- Policies are fixed to `full_100`, `medoid_25`, and `hybrid_25`; scoring is fixed to `knn_k1`, `ratio_knn_k3`, and `ratio_knn_k5`.
+- q99 threshold metrics use train-normal pool scores only and exclude selected-memory self-matches.
+- Outputs include `metrics.csv`, `summary_by_machine_type.csv`, `main_comparisons.csv`, `selection_audit.csv`, and `score_direction_sanity.csv`.
+
+## DCASE2020 Final Comparison Table
+
+- Dedicated config: `configs/experiments/dcase2020_final_comparison.yaml`.
+- Dedicated module: `src/asd/experiments/dcase2020_final_comparison.py`.
+- This is a consolidation run, not a new methodological experiment.
+- Bank setups are `id_specific`, `machine_type_pooled`, and `leave_one_id_out`.
+- Final methods are exactly `full_100_knn_k1`, `full_100_ratio_k5`, `hybrid_25_knn_k1`, `hybrid_25_ratio_k5`, and `medoid_25_ratio_k5`.
+- q99 threshold metrics use train-normal pool scores only and exclude selected-memory self-matches.
+- Main thesis output is `final_comparison_table.csv`; audit outputs include `metrics.csv`, `final_comparison_overall.csv`, `selection_audit.csv`, and `score_direction_sanity.csv`.
+
+## DCASE2020 Prototype-Radius Viability
+
+- Dedicated config: `configs/experiments/dcase2020_prototype_radius_viability.yaml`.
+- Dedicated module: `src/asd/experiments/dcase2020_prototype_radius_viability.py`.
+- This compact prototype check keeps only `id_specific` banks and compares final baselines against `centroid_radius_25` and `centroid_radius_10`.
+- Prototype banks cluster train-normal embeddings per `machine_type/machine_id`; each prototype stores a centroid, p75 member-distance radius, and cluster size diagnostics.
+- Prototype scoring is the mean of the 3 smallest centroid-normalized distances. q99 thresholds use train-normal scores only.
+- Prototype `relative_memory` includes one centroid vector plus the stored radius and cluster-size scalar per prototype.
+- Baseline rows `full_100_knn_k1` and `hybrid_25_ratio_k5` are verified against Experiment 8 when `results/refactor_check/dcase2020_final_comparison/metrics.csv` is present.
+- Outputs include `metrics.csv`, `summary_by_machine_type.csv`, `overall_summary.csv`, `prototype_comparisons.csv`, `prototype_audit.csv`, `verification_checks.csv`, `stop_criterion.csv`, and `score_direction_sanity.csv`.
+
+## DCASE2020 Segment-Level Scoring
+
+- Dedicated config: `configs/experiments/dcase2020_segment_scoring.yaml`.
+- Dedicated module: `src/asd/experiments/dcase2020_segment_scoring.py`.
+- This compact diagnostic keeps only `id_specific` banks and compares clip baselines against segment-to-segment ratio-k5 scoring.
+- Existing DCASE2023 frame-level code in `run_genrep_dcase2023.py` produces test frame embeddings but scores them against flattened train clip embeddings; treat that path as diagnostic, not a segment-memory template.
+- DCASE2020 segment cache support writes per-clip arrays under `artifacts/features/train_features_dcase2020_beats_ft1_layer4_segments_temporal62_spectralmean/` and `artifacts/features/test_features_dcase2020_beats_ft1_layer4_segments_temporal62_spectralmean/`.
+- Segment embeddings are true temporal outputs shaped `[num_clips, 62, 768]`, produced from BEATs layer outputs reshaped as `62 temporal x 8 spectral` and averaged over spectral positions.
+- Segment memory is built from normal train segment embeddings only. For `hybrid_25_segment_ratio_k5`, reuse the existing hybrid-selected training clips and include all segments from those clips.
+- Segment q99 threshold calibration scores train-normal clips with leave-one-clip-out exclusion: all segments from the scored clip are masked from the segment memory before pooling.
+- Outputs include `metrics.csv`, `summary_by_machine_type.csv`, `summary_overall.csv`, `best_pooling_table.csv`, `segment_vs_clip_comparison.csv`, `segment_embedding_audit.csv`, `verification_checks.csv`, `decision_rule.csv`, and `dcase2023_frame_path_audit.md`.
