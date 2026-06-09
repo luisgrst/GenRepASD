@@ -1,0 +1,45 @@
+experiment: dcase2023_analytic_gaussian_memmixup_refinement
+seed: 100
+train_split: add
+eval_split: test
+score_batch_size: 128
+
+features:
+  backend: beats_ft1
+  layer: 4
+  pooling: temporal_mean
+  cache_mode: require_existing
+
+preprocessing:
+  pca_dim: 256
+  pca_fit_scope: train_source_plus_target
+  whiten: false
+
+memmixup:
+  alpha: 0.9
+  mix_ks: 990
+
+analytic:
+  reg: 0.0001
+  clusters: 4
+  top_components: 32
+  kmeans_n_init: 10
+  scoring: min_mahalanobis
+  distance_weighting: normalized_inverse_mean_source_distance
+  variance_scales:
+    - 0.5
+    - 1.0
+    - 2.0
+    - 4.0
+
+materialized_gmm:
+  components: 32
+  covariance_type: diag
+  reg_covar: 0.0001
+  scoring_rule: min_mahalanobis
+  n_init: 5
+  init_params: kmeans
+  max_iter: 500
+
+outputs:
+  dir: results/refactor_check/dcase2023_analytic_gaussian_memmixup_refinement

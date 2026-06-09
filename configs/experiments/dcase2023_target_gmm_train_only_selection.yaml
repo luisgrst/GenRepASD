@@ -1,0 +1,54 @@
+experiment: dcase2023_target_gmm_train_only_selection
+seed: 100
+train_split: add
+eval_split: test
+score_batch_size: 128
+
+features:
+  backend: beats_ft1
+  layer: 4
+  pooling: temporal_mean
+  cache_mode: require_existing
+
+preprocessing:
+  pca_dim: 256
+  whiten: false
+
+memmixup:
+  alpha: 0.9
+  mix_ks: 990
+
+base_pipeline:
+  calibration_result: results/refactor_check/dcase2023_hybrid_score_calibration/calibration_fusion_comparison.csv
+  fallback_source_scorer: knn_k1
+  fallback_calibration: original_DN
+  fallback_fusion: min
+
+fixed_reference:
+  components: 32
+  covariance_type: diag
+  reg_covar: 0.0001
+
+candidates:
+  components:
+    - 8
+    - 16
+    - 32
+    - 48
+  covariance_types:
+    - diag
+  reg_covar:
+    - 0.00001
+    - 0.0001
+    - 0.001
+
+selection:
+  heldout_fraction: 0.2
+  heldout_split: deterministic_seed
+  selection_n_init: 3
+  final_n_init: 5
+  init_params: kmeans
+  max_iter: 500
+
+outputs:
+  dir: results/refactor_check/dcase2023_target_gmm_train_only_selection

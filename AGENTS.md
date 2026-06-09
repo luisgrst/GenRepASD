@@ -132,6 +132,17 @@ These notes are for AI/code agents working in this repository. Read this file be
 - Segment q99 threshold calibration scores train-normal clips with leave-one-clip-out exclusion: all segments from the scored clip are masked from the segment memory before pooling.
 - Outputs include `metrics.csv`, `summary_by_machine_type.csv`, `summary_overall.csv`, `best_pooling_table.csv`, `segment_vs_clip_comparison.csv`, `segment_embedding_audit.csv`, `verification_checks.csv`, `decision_rule.csv`, and `dcase2023_frame_path_audit.md`.
 
+## DCASE2020 Segment-Level GMM Scoring
+
+- Dedicated config: `configs/experiments/dcase2020_segment_gmm_scoring.yaml`.
+- Dedicated module: `src/asd/experiments/dcase2020_segment_gmm_scoring.py`.
+- This controlled gate reuses the existing layer-4 segment caches shaped `[clips, 62, 768]` and fits one diagonal M32 GMM with reg `1e-4` per machine ID on flattened train-normal segments only.
+- Fixed segment aggregations are mean, max, top-5-percent mean, top-10-percent mean, q90, and q95. Clip references are best-known-layer full temporal kNN-k1, spatial-mean GMM without PCA, and global-mean-std GMM with per-ID D192 PCA.
+- Outputs are exactly `metrics.csv`, `segment_scoring_comparison.csv`, `summary_by_machine_type.csv`, `aggregation_comparison.csv`, `memory_runtime_table.csv`, and `verification_checks.csv`.
+- The result is `PARTIAL_PASS_SEGMENT`, not a clear overall pass. Segment mean is strongest overall at AUC `0.73701` and pAUC `0.63186`, trailing spatial GMM no-PCA by `0.07162` pAUC and full temporal kNN by `0.02610`.
+- Segment GMM detector memory matches spatial GMM no-PCA at `0.973%` of full temporal kNN memory, but cached-feature scoring is much slower (`15.69 ms/clip` versus `0.229 ms/clip` for spatial GMM).
+- Valve is the only machine type with a meaningful segment gain: top-5-percent mean improves valve pAUC by `0.01411` over spatial GMM. All other machine types lose. Do not port segment GMM scoring to DCASE2023 based on this result.
+
 ## DCASE2020 Final GMM Threshold Comparison
 
 - Dedicated config: `configs/experiments/dcase2020_final_gmm_threshold_comparison.yaml`.
@@ -139,6 +150,57 @@ These notes are for AI/code agents working in this repository. Read this file be
 - This fixed comparison evaluates the confirmed best-known-layer temporal kNN/ratio baselines and five fixed temporal/spatial/global-statistics GMM variants across all 23 machine IDs.
 - q99 thresholds use official train-normal scores only. Train-normal kNN calibration excludes self-matches when the scored clip is present in memory.
 - Outputs include `metrics.csv`, `final_threshold_comparison_table.csv`, `summary_by_machine_type.csv`, `memory_runtime_table.csv`, `q99_threshold_table.csv`, and `verification_checks.csv`.
+
+## DCASE2023 Materialized-GMM MemMixup Gate
+
+- Dedicated config: `configs/experiments/dcase2023_gmm_materialized_memmixup_gate.yaml`.
+- Dedicated module: `src/asd/experiments/dcase2023_gmm_materialized_memmixup_gate.py`.
+- This fixed gate keeps DCASE2020 frozen and compares source/target kNN and diagonal-GMM replacements under the existing DCASE2023 GenRep source/target split, materialized MemMixup (`K_s=990`, `alpha=0.9`), separate domain normalization, and final minimum normalized score.
+- Poolings are fixed to `temporal_mean`, `spatial_mean`, and `global_mean_std`. Temporal layer-4 caches are reused; global statistics are cached under `artifacts/features/dcase2023_beats_ft1_layer4_pooling_stats/`.
+- Outputs include `metrics.csv`, `summary_by_machine_type.csv`, `official_score_table.csv`, `memory_runtime_table.csv`, `domain_score_audit.csv`, `method_comparison_table.csv`, and `verification_checks.csv`.
+- Full-gate result: temporal `source_kNN_target_GMM` is a strong pass. It improves official score from `0.730215` to `0.745616`, reduces total memory to `11.46%`, and reduces the materialized target bank to `2.62%`.
+- Temporal `source_GMM_target_GMM` is a pass at `4.76%` total memory but slightly trails the kNN MemMixup reference (`-0.002904` official score). Source-only GMM replacement fails; the next analytic Gaussian MemMixup step should preserve source kNN and approximate/compress the target MemMixup bank.
+
+## DCASE2023 Analytic Gaussian MemMixup
+
+- Dedicated config: `configs/experiments/dcase2023_analytic_gaussian_memmixup.yaml`.
+- Dedicated module: `src/asd/experiments/dcase2023_analytic_gaussian_memmixup.py`.
+- This fixed experiment preserves source kNN and compares raw target kNN, materialized MemMixup kNN/GMM, one analytic Gaussian per target sample, and a `C=4` clustered analytic source-neighborhood approximation.
+- Analytic PCA is fitted once per machine on the 1,000 train-normal source+target features. Neighbor search, moment estimation, and analytic Mahalanobis scoring occur in PCA D256 space; no test features or materialized synthetic vectors are used to fit analytic components.
+- Outputs include `metrics.csv`, `analytic_memmixup_comparison.csv`, `memory_runtime_table.csv`, `domain_score_audit.csv`, and `verification_checks.csv`.
+- Fixed-run result: both analytic variants are `WEAK_PASS_ANALYTIC`. The one-Gaussian-per-target method scores `0.730538` official, while clustered `C=4` scores `0.738477`; both beat materialized MemMixup kNN (`0.730215`) but trail materialized MemMixup GMM (`0.745616`).
+- Clustered `C=4` is the stronger analytic approximation, but its 40 components make target memory slightly larger than the 32-component materialized GMM once the shared-size PCA transform is counted. The fixed analytic approximation does not replace the materialized GMM result yet.
+
+## DCASE2023 Analytic Gaussian MemMixup Refinement
+
+- Dedicated config: `configs/experiments/dcase2023_analytic_gaussian_memmixup_refinement.yaml`.
+- Dedicated module: `src/asd/experiments/dcase2023_analytic_gaussian_memmixup_refinement.py`.
+- This focused refinement preserves temporal-mean source kNN, D256 centered PCA, domain normalization, `alpha=0.9`, and analytic target minimum-Mahalanobis scoring. It compares the materialized M32 GMM against current C4, two global top-32 selectors, inverse-distance score weighting, and variance scales `0.5`, `1.0`, `2.0`, and `4.0`.
+- Outputs are exactly `metrics.csv`, `analytic_refinement_comparison.csv`, `machine_type_delta_table.csv`, `memory_runtime_table.csv`, and `verification_checks.csv`.
+- The fixed run is `KEEP_AS_SECONDARY`. Variance scale `0.5` is the strongest analytic result at official score `0.739322`, beating materialized MemMixup kNN by `0.009106` but trailing materialized GMM by `0.006295`.
+- The memory-qualifying top-32 cluster-size variant scores `0.738585`, trailing materialized GMM by `0.007032`. No analytic variant reaches the `PASS_ANALYTIC` threshold.
+- ToyDrone improves most with top-32 inverse-distance selection (`+0.009411` versus current C4) but remains `0.031012` below materialized GMM. Vacuum improves only `0.001877` with variance scale `0.5` and remains `0.031074` below materialized GMM.
+
+## DCASE2023 Hybrid Score Calibration and Fusion
+
+- Dedicated config: `configs/experiments/dcase2023_hybrid_score_calibration.yaml`.
+- Dedicated module: `src/asd/experiments/dcase2023_hybrid_score_calibration.py`.
+- This experiment keeps temporal-mean source kNN and the fixed materialized-MemMixup M32 target GMM. It compares source kNN-k1/ratio-k5/ratio-k10 with standard-z, robust-z, and ECDF-Gaussian train-normal calibration plus fixed min/mean/target-priority-min fusion rules.
+- Source train calibration uses leave-one-out normal scores. Target train calibration uses a deterministic held-out materialized-normal subset; the final target GMM remains fitted on the full materialized training bank.
+- Legacy original-DN kNN and source-kNN/target-GMM methods are retained only as exact reproducibility references because their score-stream normalization is not train-only.
+- Outputs are exactly `metrics.csv`, `calibration_fusion_comparison.csv`, `summary_by_machine_type.csv`, `domain_score_audit.csv`, `memory_runtime_table.csv`, and `verification_checks.csv`.
+- The result is `KEEP_BASELINE`. The exact current-best reference remains official score `0.745616`; the strongest train-only calibration candidate is kNN-k1 plus standard-z/min at only `0.519459`.
+- Train-only calibration fails because the materialized-normal target-GMM calibration distribution does not align with real target-domain test-normal scores. Target win rates collapse, severely reducing target AUC. Do not use these train-only calibration rules as replacements for the current reference.
+
+## DCASE2023 Train-Only Target GMM Selection
+
+- Dedicated config: `configs/experiments/dcase2023_target_gmm_train_only_selection.yaml`.
+- Dedicated module: `src/asd/experiments/dcase2023_target_gmm_train_only_selection.py`.
+- Since the calibration experiment did not improve the reference, this experiment keeps source kNN-k1, legacy original DN, temporal mean, materialized MemMixup, and D256 PCA fixed. Only the target diagonal-GMM component count and regularization are selected.
+- Candidate models are M8/M16/M32/M48 with reg `1e-5`, `1e-4`, or `1e-3`. BIC uses the full materialized training bank; held-out likelihood and score stability use a deterministic 80/20 materialized-training split. Every selected model is refit on the full materialized bank before evaluation.
+- Outputs are exactly `metrics.csv`, `train_only_selection_comparison.csv`, `selected_model_audit.csv`, `summary_by_machine_type.csv`, `memory_runtime_table.csv`, and `verification_checks.csv`.
+- The result is `PASS_SELECTION`. BIC scores `0.744803`, only `0.000813` below fixed M32 (`0.745616`), while reducing average target memory and scoring time. It selects reg `1e-5` for every machine, with M16 for bandsaw, shaker, ToyDrone, and ToyTank and M32 for grinder, ToyNscale, and Vacuum.
+- BIC improves ToyDrone, ToyTank, shaker, and grinder but loses on bandsaw, ToyNscale, and Vacuum. Held-out likelihood and stability are weaker overall. Fixed M32 remains the highest-scoring aggregate method, while BIC is the defensible train-only adaptive alternative.
 
 ## DCASE2020 GMM Gate
 

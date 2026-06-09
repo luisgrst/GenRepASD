@@ -1,0 +1,44 @@
+experiment: dcase2023_hybrid_score_calibration
+seed: 100
+train_split: add
+eval_split: test
+score_batch_size: 128
+
+features:
+  backend: beats_ft1
+  layer: 4
+  pooling: temporal_mean
+  cache_mode: require_existing
+
+preprocessing:
+  pca_dim: 256
+  whiten: false
+
+memmixup:
+  alpha: 0.9
+  mix_ks: 990
+
+source_scoring:
+  methods:
+    - knn_k1
+    - ratio_k5
+    - ratio_k10
+  ratio_definition: nearest_memory_loo_ratio
+  ratio_eps: 0.00000001
+
+calibration:
+  ecdf_clip: 0.0001
+  target_heldout_fraction: 0.2
+  target_heldout_split: deterministic_seed
+
+target_gmm:
+  components: 32
+  covariance_type: diag
+  reg_covar: 0.0001
+  scoring_rule: min_mahalanobis
+  n_init: 5
+  init_params: kmeans
+  max_iter: 500
+
+outputs:
+  dir: results/refactor_check/dcase2023_hybrid_score_calibration

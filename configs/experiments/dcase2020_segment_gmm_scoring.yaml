@@ -1,0 +1,32 @@
+experiment: dcase2020_segment_gmm_scoring
+seed: 100
+dcase2020_root: ../data/dcase2020
+machine_scope: all
+batch_size: 32
+
+data:
+  dataset: dcase2020
+  split: dev
+
+features:
+  backend: beats_ft1
+  layer_source: all12_best_known
+  cache_mode: require_existing
+  pooled_stats_cache_mode: require_existing
+  segment_cache_mode: require_existing
+  segment_layer: 4
+  segment_shape: [62, 768]
+
+gmm:
+  components: 32
+  covariance_type: diag
+  reg_covar: 0.0001
+  scoring_rule: min_mahalanobis
+  n_init: 5
+  init_params: kmeans
+  max_iter: 500
+
+pooling_efficiency_metrics_path: results/refactor_check/dcase2020_pooling_gmm_efficiency/metrics.csv
+
+outputs:
+  dir: results/refactor_check/dcase2020_segment_gmm_scoring

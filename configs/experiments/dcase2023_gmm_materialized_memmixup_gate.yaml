@@ -1,0 +1,43 @@
+experiment: dcase2023_gmm_materialized_memmixup_gate
+seed: 100
+train_split: add
+eval_split: test
+pretrained_model_dir: ../pretrained/beats
+batch_size: 32
+score_batch_size: 128
+
+features:
+  backend: beats_ft1
+  layer: 4
+  temporal_cache_mode: require_existing
+  pooled_stats_cache_mode: reuse_or_extract
+
+poolings:
+  temporal_mean:
+    pca_dim: 256
+  spatial_mean:
+    pca_dim: none
+  global_mean_std:
+    pca_dim: 192
+
+memmixup:
+  enabled: true
+  alpha: 0.9
+  mix_ks: 990
+
+scoring:
+  knn_k: 1
+  domain_normalization: true
+  final_score: min
+
+gmm:
+  components: 32
+  covariance_type: diag
+  reg_covar: 0.0001
+  scoring_rule: min_mahalanobis
+  n_init: 5
+  init_params: kmeans
+  max_iter: 500
+
+outputs:
+  dir: results/refactor_check/dcase2023_gmm_materialized_memmixup_gate
