@@ -131,3 +131,67 @@ These notes are for AI/code agents working in this repository. Read this file be
 - Segment memory is built from normal train segment embeddings only. For `hybrid_25_segment_ratio_k5`, reuse the existing hybrid-selected training clips and include all segments from those clips.
 - Segment q99 threshold calibration scores train-normal clips with leave-one-clip-out exclusion: all segments from the scored clip are masked from the segment memory before pooling.
 - Outputs include `metrics.csv`, `summary_by_machine_type.csv`, `summary_overall.csv`, `best_pooling_table.csv`, `segment_vs_clip_comparison.csv`, `segment_embedding_audit.csv`, `verification_checks.csv`, `decision_rule.csv`, and `dcase2023_frame_path_audit.md`.
+
+## DCASE2020 Final GMM Threshold Comparison
+
+- Dedicated config: `configs/experiments/dcase2020_final_gmm_threshold_comparison.yaml`.
+- Dedicated module: `src/asd/experiments/dcase2020_final_gmm_threshold_comparison.py`.
+- This fixed comparison evaluates the confirmed best-known-layer temporal kNN/ratio baselines and five fixed temporal/spatial/global-statistics GMM variants across all 23 machine IDs.
+- q99 thresholds use official train-normal scores only. Train-normal kNN calibration excludes self-matches when the scored clip is present in memory.
+- Outputs include `metrics.csv`, `final_threshold_comparison_table.csv`, `summary_by_machine_type.csv`, `memory_runtime_table.csv`, `q99_threshold_table.csv`, and `verification_checks.csv`.
+
+## DCASE2020 GMM Gate
+
+- Dedicated config: `configs/experiments/dcase2020_gmm_gate.yaml`.
+- Dedicated module: `src/asd/experiments/dcase2020_gmm_gate.py`.
+- This best-shot viability gate compares full kNN, PCA+kNN, PCA+k-means prototypes, and PCA/whitened GMMs using ID-specific train-normal detectors.
+- The default `all12_best_known` mode uses the known best DCASE2020 layer per machine type. `fixed4` remains available for compatibility checks.
+- `features.cache_mode=require_existing` preflights all requested caches before fitting; use `reuse_or_extract` when best-layer test caches still need to be populated.
+- GMM scoring rules are NLL, maximum-component NLL, minimum Mahalanobis distance, and posterior-weighted Mahalanobis distance. Failed, non-converged, and dimension-skipped configurations are logged.
+- Oracle outputs intentionally use labelled test data for viability selection and must not be treated as a fair final evaluation protocol.
+- Outputs include `metrics.csv`, `metrics.jsonl`, `summary_by_id.csv`, `summary_by_machine_type.csv`, `oracle_gate_table.csv`, `best_by_family.csv`, `memory_runtime_table.csv`, `gmm_failure_analysis.csv`, `stop_criterion.csv`, `score_direction_sanity.csv`, and `verification_checks.csv`.
+- Compact PCA preservation diagnostic config: `configs/experiments/dcase2020_gmm_gate_pca_preservation.yaml`. It runs only best-known-layer `ToyCar/id_01`, requires existing caches, and writes exactly `metrics.csv`, `pca_preservation.csv`, `best_by_family.csv`, and `stop_debug.csv`.
+- Full narrowed gate config: `configs/experiments/dcase2020_gmm_gate_full_narrow.yaml`. It runs all 23 dev machine IDs with per-ID centered PCA at D256/D512/D768, full/PCA kNN, k-means, and diag/tied GMMs. Its outputs live under `results/refactor_check/dcase2020_gmm_gate_full_narrow/`.
+- The full narrowed gate completed with `STRONG_PASS`: overall best GMM is centered PCA D256, diagonal covariance, M32, reg `1e-4`, min-Mahalanobis. Overall GMM pAUC exceeds full kNN and k-means; slider is the only machine type classified as `RUN_GMM_FORWARD` rather than `STRONG_PASS`.
+
+## DCASE2020 GMM Fixed Confirmation
+
+- Dedicated config: `configs/experiments/dcase2020_gmm_fixed_confirmation.yaml`.
+- Runner: `dcase2020_gmm_gate.run_fixed_confirmation`, registered as `dcase2020_gmm_fixed_confirmation`.
+- This confirmation removes oracle grid selection and runs the gate-winning GMM as one fixed method for every machine ID: per-ID centered PCA D256, diagonal M32 GMM, reg `1e-4`, and min-Mahalanobis scoring.
+- Fixed references are full kNN k1, centered-PCA D256 kNN k1/k3/k5, and centered-PCA D256 M32 k-means with minimum and mean-k3 centroid distance.
+- Outputs are exactly `metrics.csv`, `summary_by_id.csv`, `summary_by_machine_type.csv`, `fixed_confirmation_table.csv`, `memory_runtime_table.csv`, `score_direction_sanity.csv`, and `verification_checks.csv`.
+- The fixed run completed with `CONFIRMED`: GMM mean pAUC is `0.69256`, exactly matching the global gate result and exceeding full kNN k1 (`0.65796`) and fixed M32 k-means (`0.63939`). Slider is the only machine type where fixed GMM trails both references.
+
+## DCASE2020 Shared-PCA GMM Confirmation
+
+- Dedicated config: `configs/experiments/dcase2020_shared_pca_gmm_confirmation.yaml`.
+- Dedicated module: `src/asd/experiments/dcase2020_shared_pca_gmm_confirmation.py`.
+- This experiment keeps the confirmed diagonal M32 GMM, D256 centered PCA, reg `1e-4`, and min-Mahalanobis score fixed while comparing per-ID, per-machine-type, and global PCA fitting scopes.
+- Shared PCA fitting uses pooled train-normal clips only. GMM fitting remains per `machine_type/machine_id`.
+- Outputs are exactly `metrics.csv`, `summary_by_machine_type.csv`, `shared_pca_comparison.csv`, `memory_runtime_table.csv`, and `verification_checks.csv`.
+- The shared-PCA result is `MIXED`. Overall per-machine-type PCA pAUC is `0.64799` and global PCA pAUC is `0.64899`, both below full kNN k1 (`0.65796`) and well below per-ID PCA GMM (`0.69256`).
+- Machine-type PCA passes for ToyConveyor and weakly passes for ToyCar and valve, but fails for fan, pump, and slider. Global PCA weakly passes only for ToyConveyor; it loses the GMM advantage overall.
+- Amortized total memory relative to full kNN is `8.42%` for per-machine-type PCA and `1.68%` for global PCA, versus `31.57%` for per-ID PCA. Detector-only memory remains `0.325%`.
+
+## DCASE2020 GMM Per-ID PCA Dimension Sweep
+
+- Dedicated config: `configs/experiments/dcase2020_gmm_pca_dim_sweep.yaml`.
+- Dedicated module: `src/asd/experiments/dcase2020_gmm_pca_dim_sweep.py`.
+- This sweep keeps the confirmed per-ID centered-PCA diagonal M32 GMM, reg `1e-4`, and min-Mahalanobis score fixed while varying only PCA dimension over D32, D64, D128, D192, and D256.
+- Outputs are exactly `metrics.csv`, `pca_dim_curve.csv`, `summary_by_machine_type.csv`, `memory_runtime_table.csv`, and `verification_checks.csv`.
+- D256 reproduces the fixed confirmation exactly. D192 is the smallest overall `ACCEPT` setting: pAUC `0.67746`, which is `0.01510` below D256 and `0.01950` above full kNN, at `23.71%` total memory relative to full kNN.
+- D128 approximately matches full kNN pAUC but loses too much of the confirmed GMM gain and is classified `REJECT`. D256 is the only overall `KEEP` setting.
+- At D192, all machine types except slider remain above their full-kNN pAUC. Fan D192 slightly exceeds fan D256, while pump and slider lose the most relative to D256.
+
+## DCASE2020 GMM Pooling Efficiency
+
+- Dedicated config: `configs/experiments/dcase2020_pooling_gmm_efficiency.yaml`.
+- Dedicated module: `src/asd/experiments/dcase2020_pooling_gmm_efficiency.py`.
+- This experiment keeps the confirmed per-ID diagonal M32 GMM, reg `1e-4`, and min-Mahalanobis scoring fixed while comparing `temporal_mean`, `spatial_mean`, `global_mean_std`, and `temporal_mean_std` representations.
+- Best-known-layer pooled-statistics caches live under `artifacts/features/train_features_dcase2020_beats_ft1_bestlayer_pooling_stats/` and `artifacts/features/test_features_dcase2020_beats_ft1_bestlayer_pooling_stats/`.
+- Outputs are exactly `metrics.csv`, `pooling_efficiency_table.csv`, `summary_by_pooling.csv`, `summary_by_machine_type.csv`, `memory_runtime_table.csv`, and `verification_checks.csv`.
+- The strongest efficiency result is centered-only `spatial_mean` with no PCA: raw D768, AUC `0.83516`, pAUC `0.70348`, and total memory `0.973%` of full temporal kNN. It exceeds confirmed temporal-mean D256 by `0.01092` pAUC while eliminating PCA memory.
+- `spatial_mean` D256 is the faster compact alternative: AUC `0.84391`, pAUC `0.69795`, total memory `4.23%`, and scoring time close to temporal D256.
+- `global_mean_std` D192 is competitive at pAUC `0.68792` and `6.11%` memory. `temporal_mean_std` adds memory without improving the confirmed control.
+- Centered-only spatial mean improves over temporal D256 for fan, slider, and valve; it is nearly tied for pump and loses for ToyCar and ToyConveyor.

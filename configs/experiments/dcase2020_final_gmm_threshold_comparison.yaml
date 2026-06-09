@@ -1,0 +1,47 @@
+experiment: dcase2020_final_gmm_threshold_comparison
+seed: 100
+dcase2020_root: ../data/dcase2020
+pretrained_model_dir: ../pretrained/beats
+machine_scope: all
+batch_size: 32
+score_batch_size: 512
+difficulty_batch_size: 256
+
+data:
+  dataset: dcase2020
+  split: dev
+
+features:
+  backend: beats_ft1
+  pooling: temporal
+  layer_source: all12_best_known
+  cache_mode: require_existing
+  pooled_stats_cache_mode: require_existing
+
+selection:
+  retention_ratio: 0.25
+  k_difficulty: 5
+  medoid_seed: 0
+  medoid_max_clusters: 128
+  hybrid_hard_fraction: 0.20
+
+gmm:
+  components: 32
+  covariance_type: diag
+  reg_covar: 0.0001
+  scoring_rule: min_mahalanobis
+  n_init: 5
+  init_params: kmeans
+  max_iter: 500
+
+threshold:
+  percentile: 99
+  prediction_rule: greater_than
+  reject_fpr: 0.05
+
+references:
+  pooling_efficiency_metrics: results/refactor_check/dcase2020_pooling_gmm_efficiency/metrics.csv
+  fixed_confirmation_metrics: results/refactor_check/dcase2020_gmm_fixed_confirmation/metrics.csv
+
+outputs:
+  dir: results/refactor_check/dcase2020_final_gmm_threshold_comparison

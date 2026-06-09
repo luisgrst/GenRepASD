@@ -1,0 +1,39 @@
+experiment: dcase2020_shared_pca_gmm_confirmation
+seed: 100
+dcase2020_root: ../data/dcase2020
+machine_scope: all
+batch_size: 32
+
+data:
+  dataset: dcase2020
+  split: dev
+
+features:
+  backend: beats_ft1
+  pooling: temporal
+  layer_source: all12_best_known
+  cache_mode: require_existing
+
+preprocessing:
+  name: centered_pca
+  pca_dim: 256
+  pca_svd_solver: randomized
+  scopes:
+    - per_id
+    - per_machine_type
+    - global
+
+gmm:
+  components: 32
+  covariance_type: diag
+  reg_covar: 0.0001
+  scoring_rule: min_mahalanobis
+  n_init: 5
+  init_params: kmeans
+  max_iter: 500
+  collapse_weight_threshold: 0.0001
+
+fixed_confirmation_metrics_path: results/refactor_check/dcase2020_gmm_fixed_confirmation/metrics.csv
+
+outputs:
+  dir: results/refactor_check/dcase2020_shared_pca_gmm_confirmation
